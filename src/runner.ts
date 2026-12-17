@@ -485,14 +485,19 @@ async function execMarkdown(
     prompt,
     appendSystemPrompt,
   );
-  const env = claudeEnvFor(model);
-  if (env) {
+  const spawnEnv = await claudeEnvFor(model, { label: `cronfish:${job.slug}` });
+  if (spawnEnv) {
     appendLog(
       fd,
-      `[runner] ${model.provider} base_url=${env.ANTHROPIC_BASE_URL} model=${model.id}`,
+      `[runner] ${model.provider} base_url=${spawnEnv.env.ANTHROPIC_BASE_URL} model=${model.id}`,
     );
+    if (spawnEnv.trace) appendLog(fd, `[runner] route: ${spawnEnv.trace}`);
   }
-  return runSpawn({ cmd, cwd: consumerRoot(), env }, fd, timeoutS);
+  return runSpawn(
+    { cmd, cwd: consumerRoot(), env: spawnEnv?.env },
+    fd,
+    timeoutS,
+  );
 }
 
 async function execTypescript(

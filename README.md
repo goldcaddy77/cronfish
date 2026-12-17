@@ -242,11 +242,21 @@ multi-step work. Local providers serve one request at a time — set `concurrenc
 overlapping jobs.
 
 For a **[Subconscious](https://subconscious.dev)-hosted model**, use the id verbatim with its
-`subconscious/` prefix — e.g. `subconscious/glm-5.2`. Same mechanics as `local:` (base URL +
-slot overrides injected at spawn), pointed at `https://api.subconscious.dev` and authenticated
-with `SUBCONSCIOUS_API_KEY` from the consumer `.env` (scope it into the job with
-`env: [SUBCONSCIOUS_API_KEY]`). Override the endpoint with `SUBCONSCIOUS_BASE_URL`. The job
-fails with a clear error if the key is unset.
+`subconscious/` prefix, e.g. `subconscious/glm-5.3`. Same mechanics as `local:` (base URL +
+slot overrides injected at spawn), but the call goes **through Broker**, which holds the
+Subconscious key: the base URL is `<BROKER_URL>/v/subconscious` and the bearer is the host
+process's `BROKER_TOKEN`, built by `broker('subconscious')` from
+[`@goldcaddy77/broker`](https://github.com/goldcaddy77/broker/blob/main/docs/client.md). That
+package is an optional peer dependency: the host that runs cronfish installs it, so the call rides
+the host's own Broker caller (inside the agents repo, `agents-server`). Each call carries
+`x-broker-purpose: cronfish` and `x-broker-label: cronfish:<job slug>` for Broker's spend rows.
+
+Missing `BROKER_URL`, `BROKER_TOKEN` or the package fails the run with a clear error; it never
+falls back quietly. The keyed backup (`SUBCONSCIOUS_API_KEY`, straight to
+`https://api.subconscious.dev`, or `SUBCONSCIOUS_BASE_URL`) is used only when Broker does not
+answer at all, or when `CRONFISH_BROKER_DIRECT=subconscious` (or `all`) is set, and the run log
+then carries a `[runner] route: WARN subconscious DIRECT ...` line saying why. cronfish never
+sets or reads `ANTHROPIC_API_KEY`.
 
 ## One-shot jobs — `cron/one-time/`
 
