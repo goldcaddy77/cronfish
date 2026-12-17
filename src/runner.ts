@@ -32,7 +32,7 @@ import {
   type InvocationTrigger,
 } from "./store/index.ts";
 import { loadJob, slugFromPath, type JobMeta } from "./jobs.ts";
-import { resolveModel, claudeEnvFor } from "./models.ts";
+import { resolveModel, claudeEnvFor, mergeChildEnv } from "./models.ts";
 import {
   DEFAULT_GRACE_SECONDS,
   archiveOneTime,
@@ -239,9 +239,9 @@ async function runSpawn(
     stdout: fd,
     stderr: fd,
     stdin: spec.stdin ?? "ignore",
-    env: spec.env
-      ? { ...(process.env as Record<string, string>), ...spec.env }
-      : undefined,
+    // A spec env is the child's whole env (claude children get theirs from
+    // mergeChildEnv, which already holds the host env minus hidden keys).
+    env: spec.env,
     // @ts-expect-error — Bun supports detached on spawn options
     detached: true,
   });
@@ -485,14 +485,23 @@ async function execMarkdown(
     prompt,
     appendSystemPrompt,
   );
-  const env = claudeEnvFor(model);
-  if (env) {
+  const spawnEnv = await claudeEnvFor(model, { label: `cronfish:${job.slug}` });
+  if (spawnEnv) {
     appendLog(
       fd,
-      `[runner] ${model.provider} base_url=${env.ANTHROPIC_BASE_URL} model=${model.id}`,
+      `[runner] ${model.provider} base_url=${spawnEnv.env.ANTHROPIC_BASE_URL} model=${model.id}`,
     );
+    if (spawnEnv.trace) appendLog(fd, `[runner] route: ${spawnEnv.trace}`);
   }
-  return runSpawn({ cmd, cwd: consumerRoot(), env }, fd, timeoutS);
+  return runSpawn(
+    {
+      cmd,
+      cwd: consumerRoot(),
+      env: spawnEnv ? mergeChildEnv(process.env, spawnEnv) : undefined,
+    },
+    fd,
+    timeoutS,
+  );
 }
 
 async function execTypescript(

@@ -49,5 +49,13 @@
   "author": "Dan Caddigan",
   "dependencies": {
     "croner": "^10.0.1"
+  },
+  "peerDependencies": {
+    "@goldcaddy77/broker": ">=0.0.0-0"
+  },
+  "peerDependenciesMeta": {
+    "@goldcaddy77/broker": {
+      "optional": true
+    }
   }
 }
