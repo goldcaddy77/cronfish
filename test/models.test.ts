@@ -4,6 +4,7 @@ import {
   type BrokerClient,
   claudeEnvFor,
   localClaudeEnv,
+  mergeChildEnv,
   resolveModel,
   subconsciousClaudeEnv,
 } from "../src/models.ts";
@@ -178,6 +179,69 @@ describe("subconsciousClaudeEnv", () => {
     process.env.CRONFISH_BROKER_DIRECT = "all";
     const { env } = await subconsciousClaudeEnv("subconscious/glm-5.3");
     expect(env.ANTHROPIC_BASE_URL).toBe("https://proxy.example.com");
+  });
+});
+
+describe("mergeChildEnv: what the child claude actually gets", () => {
+  afterEach(() => {
+    delete process.env.CRONFISH_BROKER_DIRECT;
+    _setBrokerSeams({});
+  });
+  const HOST = {
+    PATH: "/usr/bin",
+    ANTHROPIC_API_KEY: "fake-anthropic-key",
+    SUBCONSCIOUS_API_KEY: "fake-subconscious-key",
+    SUBCONSCIOUS_BASE_URL: "https://proxy.example.com",
+    BROKER_TOKEN: FAKE_TOKEN,
+  };
+
+  test("Broker path: no host Anthropic or Subconscious credential reaches the child", async () => {
+    _setBrokerSeams({ load: async () => fakeBroker, probe: up });
+    const child = mergeChildEnv(HOST, await subconsciousClaudeEnv("subconscious/glm-5.3"));
+    expect(child.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(child.SUBCONSCIOUS_API_KEY).toBeUndefined();
+    expect(child.SUBCONSCIOUS_BASE_URL).toBeUndefined();
+    expect(child.ANTHROPIC_AUTH_TOKEN).toBe(FAKE_TOKEN);
+    expect(child.PATH).toBe("/usr/bin");
+  });
+
+  test("direct path: the host Anthropic key never goes to Subconscious", async () => {
+    process.env.SUBCONSCIOUS_API_KEY = "fake-subconscious-key";
+    process.env.CRONFISH_BROKER_DIRECT = "subconscious";
+    const child = mergeChildEnv(HOST, await subconsciousClaudeEnv("subconscious/glm-5.3"));
+    expect(child.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(child.ANTHROPIC_AUTH_TOKEN).toBe("fake-subconscious-key");
+  });
+
+  test("local path: the host Anthropic key never goes to the local endpoint", async () => {
+    const r = await claudeEnvFor(resolveModel("local:qwen3:30b"));
+    expect(mergeChildEnv(HOST, r!).ANTHROPIC_API_KEY).toBeUndefined();
+  });
+});
+
+describe("the Broker reachability probe", () => {
+  afterEach(() => _setBrokerSeams({}));
+
+  test("probes BROKER_URL's own root, path kept", async () => {
+    const pathed: BrokerClient = (slug, a) => ({
+      ...fakeBroker(slug, a),
+      baseURL: `https://host.example/broker/v/${slug}`,
+    });
+    let probed = "";
+    _setBrokerSeams({ load: async () => pathed, probe: async (root) => ((probed = root), null) });
+    await subconsciousClaudeEnv("subconscious/glm-5.3");
+    expect(probed).toBe("https://host.example/broker");
+  });
+
+  test("the real probe reads a refused connection as unreachable", async () => {
+    process.env.SUBCONSCIOUS_API_KEY = "fake-subconscious-key";
+    const dead: BrokerClient = (slug, a) => ({
+      ...fakeBroker(slug, a),
+      baseURL: `http://127.0.0.1:1/v/${slug}`,
+    });
+    _setBrokerSeams({ load: async () => dead }); // real probe
+    const { trace } = await subconsciousClaudeEnv("subconscious/glm-5.3");
+    expect(trace).toContain("Broker unreachable at http://127.0.0.1:1");
   });
 });
 

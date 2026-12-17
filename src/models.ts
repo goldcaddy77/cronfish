@@ -55,7 +55,28 @@ export function localClaudeEnv(modelId: string): Record<string, string> {
 // plus a line for the run log saying which way the call went.
 export interface ClaudeSpawnEnv {
   env: Record<string, string>;
+  // Inherited variables the child must NOT see. The runner spreads the host
+  // env into the child, so a key the block does not set would otherwise
+  // ride along (a host ANTHROPIC_API_KEY sent as x-api-key to Broker or to
+  // a third-party endpoint; the Subconscious key beside a Broker call).
+  unset: string[];
   trace?: string;
+}
+
+// Every backend block hides the retired Anthropic key from the child.
+const ALWAYS_UNSET = ["ANTHROPIC_API_KEY"];
+// On the Broker path the child holds no Subconscious credential at all.
+const BROKER_UNSET = [...ALWAYS_UNSET, "SUBCONSCIOUS_API_KEY", "SUBCONSCIOUS_BASE_URL"];
+
+// The child's env: the host env, minus what the block hides, plus the block.
+export function mergeChildEnv(
+  host: Record<string, string | undefined>,
+  spawn: ClaudeSpawnEnv,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(host)) if (v !== undefined) out[k] = v;
+  for (const k of spawn.unset) delete out[k];
+  return { ...out, ...spawn.env };
 }
 
 // The Broker client (`@goldcaddy77/broker`), as cronfish uses it. It is an
@@ -88,9 +109,9 @@ async function importBrokerClient(): Promise<BrokerClient> {
 
 // Null when Broker answered at all (any HTTP status: it is up), else why not.
 // Only a dead Broker opens the keyed backup; a refusal is Broker's to make.
-async function probeBroker(origin: string): Promise<string | null> {
+async function probeBroker(root: string): Promise<string | null> {
   try {
-    await fetch(`${origin}/health`, { signal: AbortSignal.timeout(3000) });
+    await fetch(`${root}/health`, { signal: AbortSignal.timeout(3000) });
     return null;
   } catch (e) {
     return (e as Error).message || String(e);
@@ -98,12 +119,12 @@ async function probeBroker(origin: string): Promise<string | null> {
 }
 
 let loadBroker: () => Promise<BrokerClient> = importBrokerClient;
-let probe: (origin: string) => Promise<string | null> = probeBroker;
+let probe: (root: string) => Promise<string | null> = probeBroker;
 
 // Test seam: swap the client loader and the reachability probe.
 export function _setBrokerSeams(seams: {
   load?: () => Promise<BrokerClient>;
-  probe?: (origin: string) => Promise<string | null>;
+  probe?: (root: string) => Promise<string | null>;
 }): void {
   loadBroker = seams.load ?? importBrokerClient;
   probe = seams.probe ?? probeBroker;
@@ -131,7 +152,7 @@ function directSubconsciousEnv(modelId: string, why: string): ClaudeSpawnEnv {
   }
   const trace = `WARN subconscious DIRECT on SUBCONSCIOUS_API_KEY, not Broker (${why}) base_url=${baseUrl}`;
   console.warn(`[models] ${trace}`);
-  return { env: backendClaudeEnv(baseUrl, authToken, modelId), trace };
+  return { env: backendClaudeEnv(baseUrl, authToken, modelId), unset: ALWAYS_UNSET, trace };
 }
 
 // Broker attribution values must match this or Broker drops them.
@@ -163,17 +184,22 @@ export async function subconsciousClaudeEnv(
     if (!label || !/attribution/.test((e as Error).message)) throw e;
     vendor = client("subconscious", { purpose: "cronfish" });
   }
-  const origin = new URL(vendor.baseURL).origin;
-  const down = await probe(origin);
+  // Broker's own root: BROKER_URL as the client normalized it, path kept.
+  const root = vendor.baseURL.replace(/\/v\/subconscious$/, "");
+  const down = await probe(root);
   if (down !== null) {
-    return directSubconsciousEnv(modelId, `Broker unreachable at ${origin}: ${down}`);
+    return directSubconsciousEnv(modelId, `Broker unreachable at ${root}: ${down}`);
   }
   const env = backendClaudeEnv(vendor.baseURL, vendor.apiKey, modelId);
   const headers = Object.entries(vendor.headers)
     .map(([k, v]) => `${k}: ${v}`)
     .join("\n");
   if (headers) env.ANTHROPIC_CUSTOM_HEADERS = headers;
-  return { env, trace: `subconscious via Broker base_url=${vendor.baseURL}` };
+  return {
+    env,
+    unset: BROKER_UNSET,
+    trace: `subconscious via Broker base_url=${vendor.baseURL}`,
+  };
 }
 
 // Env block for spawning `claude` against the given provider, or undefined
@@ -182,7 +208,7 @@ export async function claudeEnvFor(
   r: Resolved,
   opts: { label?: string } = {},
 ): Promise<ClaudeSpawnEnv | undefined> {
-  if (r.provider === "local") return { env: localClaudeEnv(r.id) };
+  if (r.provider === "local") return { env: localClaudeEnv(r.id), unset: ALWAYS_UNSET };
   if (r.provider === "subconscious") return subconsciousClaudeEnv(r.id, opts);
   return undefined;
 }

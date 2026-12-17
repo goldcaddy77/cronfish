@@ -256,7 +256,8 @@ falls back quietly. The keyed backup (`SUBCONSCIOUS_API_KEY`, straight to
 `https://api.subconscious.dev`, or `SUBCONSCIOUS_BASE_URL`) is used only when Broker does not
 answer at all, or when `CRONFISH_BROKER_DIRECT=subconscious` (or `all`) is set, and the run log
 then carries a `[runner] route: WARN subconscious DIRECT ...` line saying why. cronfish never
-sets or reads `ANTHROPIC_API_KEY`.
+sets `ANTHROPIC_API_KEY`, and it strips an inherited one from every `local:` and `subconscious/`
+child; on the Broker path the child also gets no `SUBCONSCIOUS_API_KEY`.
 
 ## One-shot jobs — `cron/one-time/`
 
