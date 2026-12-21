@@ -17,6 +17,7 @@ import {
   buildClaudeArgs,
   resolveEntrypoint,
   resolveStatus,
+  childGroupHolder,
   tryAcquireJobLock,
 } from "../src/runner.ts";
 import { releaseFlock } from "../src/oneTime.ts";
@@ -419,7 +420,13 @@ export default async function run() {}
     expect(r.out + r.err).toContain("EACCES");
   });
 
-  test("SIGTERM releases the lock", async () => {
+  // Start a long skip job, wait for its lock record to name the job's group,
+  // kill the runner with `sig`, and check a second start skips while the job
+  // lives and the lock frees once the group is gone.
+  async function killedRunnerKeepsLock(
+    sig: "SIGTERM" | "SIGKILL",
+    expectedCode: number,
+  ): Promise<void> {
     const job = writeJob(
       root,
       "long.ts",
@@ -440,29 +447,109 @@ export default async function run() {
       cwd: root,
       env: { ...process.env, CRONFISH_CONSUMER_ROOT: root },
     });
-    // Wait for lock to appear.
     const lp = lockPath(root, "long-ts");
-    const deadline = Date.now() + 5000;
-    while (!existsSync(lp) && Date.now() < deadline) {
-      await Bun.sleep(50);
-    }
-    // The runner writes its pid only after it holds the flock, so wait for
-    // that before probing (a probe in between would take the lock itself).
-    const held = Date.now() + 5000;
-    const holds = () => {
+    // Read without probing: a probe could take the lock itself.
+    const childPgid = (): number | null => {
       try {
-        return lockPid(lp) === proc.pid;
+        const m = /^child (\d+)$/m.exec(readFileSync(lp, "utf-8"));
+        return m ? parseInt(m[1]!, 10) : null;
       } catch {
-        return false;
+        return null;
       }
     };
-    while (!holds() && Date.now() < held) await Bun.sleep(50);
-    expect(holds()).toBe(true);
-    expect(lockIsFree(lp)).toBe(false);
-    proc.kill("SIGTERM");
-    await proc.exited;
+    let pgid: number | null = null;
+    try {
+      const deadline = Date.now() + 10_000;
+      while ((pgid = childPgid()) === null && Date.now() < deadline) {
+        await Bun.sleep(50);
+      }
+      expect(pgid).not.toBeNull();
+      expect(lockPid(lp)).toBe(proc.pid);
+      proc.kill(sig);
+      expect(await proc.exited).toBe(expectedCode);
+      // The job outlives its runner and still holds the lock.
+      expect(childGroupHolder(readFileSync(lp, "utf-8"))).toBe(pgid);
+      expect(lockIsFree(lp)).toBe(false);
+      const second = spawnRunner(root, job);
+      expect(second.code).toBe(0);
+      expect(second.out + second.err).toContain("concurrency=skip");
+      if (sig === "SIGTERM") {
+        expect(latestLog(root, "long-ts")).toContain("left running");
+      }
+    } finally {
+      if (pgid !== null) {
+        try {
+          process.kill(-pgid, "SIGKILL");
+        } catch {}
+      }
+    }
+    const gone = Date.now() + 5000;
+    while (childGroupHolder(`child ${pgid}\n`) !== null && Date.now() < gone) {
+      await Bun.sleep(50);
+    }
+    expect(lockIsFree(lp)).toBe(true);
+  }
+
+  test("SIGTERM on the runner keeps a skip lock held while its job still runs", async () => {
+    await killedRunnerKeepsLock("SIGTERM", 143);
+  }, 30_000);
+
+  test("SIGKILL on the runner keeps a skip lock held while its job still runs", async () => {
+    await killedRunnerKeepsLock("SIGKILL", 137);
+  }, 30_000);
+
+  test("a finished run leaves no child record in the lock", () => {
+    const job = writeJob(
+      root,
+      "short.ts",
+      `export const config = {
+  schedule: "manual",
+  enabled: true,
+  concurrency: "skip",
+  timeout: 60,
+};
+export default async function run() {}
+`,
+    );
+    expect(spawnRunner(root, job).code).toBe(0);
+    const lp = lockPath(root, "short-ts");
+    expect(readFileSync(lp, "utf-8")).not.toContain("child ");
     expect(lockIsFree(lp)).toBe(true);
   }, 15_000);
+
+  test("childGroupHolder: live group, dead group, and records without one", async () => {
+    const p = Bun.spawn(["sleep", "30"], { detached: true });
+    try {
+      expect(childGroupHolder(`1\nflock\nchild ${p.pid}\n`)).toBe(p.pid);
+    } finally {
+      process.kill(-p.pid, "SIGKILL");
+    }
+    await p.exited;
+    expect(childGroupHolder(`1\nflock\nchild ${p.pid}\n`)).toBeNull();
+    expect(childGroupHolder("1\nflock\n")).toBeNull();
+    expect(childGroupHolder("1234\n")).toBeNull();
+  });
+
+  test("tryAcquireJobLock refuses a record naming a live child group, takes a dead one", async () => {
+    const dir = join(root, "lockdir");
+    mkdirSync(dir, { recursive: true });
+    const lp = join(dir, "runner.pid");
+    const p = Bun.spawn(["sleep", "30"], { detached: true });
+    try {
+      writeFileSync(lp, `999999999\nflock\nchild ${p.pid}\n`);
+      expect(tryAcquireJobLock(lp)).toBeNull();
+    } finally {
+      process.kill(-p.pid, "SIGKILL");
+    }
+    await p.exited;
+    const h = tryAcquireJobLock(lp);
+    expect(h).not.toBeNull();
+    try {
+      expect(readFileSync(lp, "utf-8")).not.toContain("child ");
+    } finally {
+      releaseFlock(h!);
+    }
+  });
 
   test("SIGTERM while queued for the lock leaves the holder's lock alone", async () => {
     const job = writeJob(

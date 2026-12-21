@@ -6,7 +6,9 @@
 // WorkingDirectory), so no shell pre-step is needed.
 //
 // Per-run log: <consumer>/.cronfish/logs/<slug>/<invocation-id>.log
-// Concurrency lock: <consumer>/.cronfish/locks/<slug>/runner.pid (flock(2)).
+// Concurrency lock: <consumer>/.cronfish/locks/<slug>/runner.pid (flock(2),
+// plus the job's process group while it runs, so a killed runner's job still
+// holds it).
 // Ledger DB: <consumer>/.cronfish/db.sqlite (failure-safe — DB errors warn
 // once and never block the run).
 
@@ -136,7 +138,18 @@ function warn(msg: string): void {
 // before its pid is written) in which two pid-file runners can both proceed,
 // and those same windows exist between a pid-file runner and a flock runner.
 
+// A runner killed by a daemon restart frees its flock, but its job runs
+// detached (its own process group) and lives on. So while a job process is
+// alive the lock record also names its group ("child <pgid>"), and the lock
+// counts as held while that group is alive, even with the flock free.
+
 const FLOCK_MARK = "flock";
+const CHILD_MARK = "child";
+
+function lockRecord(childPgid: number | null): string {
+  const base = `${process.pid}\n${FLOCK_MARK}\n`;
+  return childPgid === null ? base : `${base}${CHILD_MARK} ${childPgid}\n`;
+}
 
 function lockPath(slug: string): string {
   return join(locksJobDir(slug), "runner.pid");
@@ -146,6 +159,36 @@ function lockPath(slug: string): string {
 // synchronous step that takes it, so a signal handler (which only runs
 // between event-loop turns) always sees it in step with the kernel.
 let heldLock: FlockHandle | null = null;
+
+// The pgid of the job process this runner has spawned and not yet reaped, or
+// null. Set in the same synchronous step as the spawn, like heldLock.
+let liveChildPgid: number | null = null;
+
+// The live process group a lock record names as a running job, or null.
+// EPERM reads as dead: jobs run as this user, so it means a reused pgid.
+export function childGroupHolder(content: string): number | null {
+  const m = /^child (\d+)$/m.exec(content);
+  if (!m) return null;
+  const pgid = parseInt(m[1]!, 10);
+  if (pgid <= 0) return null;
+  try {
+    process.kill(-pgid, 0);
+    return pgid;
+  } catch {
+    return null;
+  }
+}
+
+// Update the child record in the held lock file. No-op without a held lock.
+function recordChildGroup(pgid: number | null): void {
+  if (heldLock === null) return;
+  try {
+    ftruncateSync(heldLock.fd, 0);
+    writeSync(heldLock.fd, lockRecord(pgid), 0);
+  } catch (e) {
+    warn(`could not record job process group in lock: ${(e as Error).message}`);
+  }
+}
 
 // The live pid an older, pid-file runner holds this lock under, or null.
 function pidFileHolder(content: string): number | null {
@@ -173,13 +216,13 @@ export function tryAcquireJobLock(path: string): FlockHandle | null {
   try {
     content = readFileSync(path, "utf-8");
   } catch {}
-  if (pidFileHolder(content) !== null) {
+  if (pidFileHolder(content) !== null || childGroupHolder(content) !== null) {
     releaseFlock(h);
     return null;
   }
   try {
     ftruncateSync(h.fd, 0);
-    writeSync(h.fd, `${process.pid}\n${FLOCK_MARK}\n`, 0);
+    writeSync(h.fd, lockRecord(null), 0);
   } catch {
     // The pid is for humans and older runners; the flock is the lock.
   }
@@ -245,6 +288,8 @@ async function runSpawn(
     // @ts-expect-error — Bun supports detached on spawn options
     detached: true,
   });
+  liveChildPgid = proc.pid;
+  recordChildGroup(proc.pid);
   if (spec.stdin === "pipe" && spec.stdinPayload && proc.stdin) {
     const writer = proc.stdin as unknown as {
       write: (s: string) => void;
@@ -266,6 +311,8 @@ async function runSpawn(
 
   const code = await proc.exited;
   clearTimeout(timer);
+  liveChildPgid = null;
+  recordChildGroup(null);
   return { code: timedOut ? 124 : code, timedOut };
 }
 
@@ -974,6 +1021,15 @@ async function main(): Promise<void> {
       "crashed",
       sig === "SIGTERM" ? 143 : 130,
     );
+    if (liveChildPgid !== null) {
+      appendLog(
+        fd,
+        `\n[runner] ${sig}: job process group ${liveChildPgid} left running` +
+          (heldLock !== null
+            ? "; concurrency lock stays held until it exits"
+            : ""),
+      );
+    }
     releaseLock();
     if (oneTimeLock) releaseFlock(oneTimeLock);
     process.exit(sig === "SIGTERM" ? 143 : 130);
