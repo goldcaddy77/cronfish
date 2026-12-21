@@ -546,7 +546,7 @@ cronfish ui install --host 0.0.0.0
 cron/<slug>.{md,ts,sh}                              # job files (you write these)
 ~/Library/LaunchAgents/<prefix>.<slug>.plist        # launchd registration
 <consumer>/.cronfish/logs/<slug>/<id>.log           # per-run log
-<consumer>/.cronfish/locks/<slug>/runner.pid        # concurrency lock (flock, freed on exit)
+<consumer>/.cronfish/locks/<slug>/runner.pid        # concurrency lock (flock, plus the job's process group while it runs)
 <consumer>/.cronfish/db.sqlite                       # run ledger (history, metrics)
 ```
 
@@ -633,6 +633,10 @@ exit code decided. Report `ok: true` (or omit `ok`) when a run had nothing to do
 
 - `concurrency: skip` — if a prior run is still in flight, exit 0 immediately.
 - `concurrency: queue` — poll every 2s for the lock, up to the job's `timeout`.
+
+A run is still in flight while its job's process group is alive, even if its runner was
+killed (for example by a daemon restart). The lock file records the group, so a later
+`skip` start skips and a `queue` start waits until the job exits.
 
 ## Security
 
