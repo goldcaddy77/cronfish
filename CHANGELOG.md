@@ -52,6 +52,24 @@
 * **models:** send subconscious/* models through Broker (POS-2311) ([#46](https://github.com/goldcaddy77/cronfish/issues/46)) ([78cd9f1](https://github.com/goldcaddy77/cronfish/commit/78cd9f13450a85478f5dbd1a152f66848ec0a424))
 * **runner:** record a clean exit that reports ok:false as a failed run ([#43](https://github.com/goldcaddy77/cronfish/issues/43)) ([dfe7738](https://github.com/goldcaddy77/cronfish/commit/dfe77388ce56dbda064c9610325559a30a82fbb7))
 
+# [0.24.0](https://github.com/goldcaddy77/cronfish/compare/v0.23.0...v0.24.0) (2026-12-22)
+
+
+### Bug Fixes
+
+* **alerts:** only scheduled runs count as the previous run for recovery (POS-555) ([734e835](https://github.com/goldcaddy77/cronfish/commit/734e835101175ff244954c746d0402d92c576427))
+* **daemon:** beat the heartbeat first and run housekeeping off the tick ([#40](https://github.com/goldcaddy77/cronfish/issues/40)) ([17a5855](https://github.com/goldcaddy77/cronfish/commit/17a585559d25772d34954cc265f80b780d7e4101))
+* **daemon:** reconcile runs orphaned by a daemon restart on boot (POS-953) ([#44](https://github.com/goldcaddy77/cronfish/issues/44)) ([cfd09ab](https://github.com/goldcaddy77/cronfish/commit/cfd09ab48d49131967a1d9919b9ef70e47236fc9))
+* **runner:** keep the concurrency lock held while a killed runner's job still runs (POS-1566) ([#47](https://github.com/goldcaddy77/cronfish/issues/47)) ([9629b0d](https://github.com/goldcaddy77/cronfish/commit/9629b0d59f0bf6b5060b750452e0c7e023cf1921))
+* **runner:** one Postgres connection per job run (POS-1677) ([#45](https://github.com/goldcaddy77/cronfish/issues/45)) ([f28b4ac](https://github.com/goldcaddy77/cronfish/commit/f28b4ac0164db6c720dc2bd0b7ac14a68f144cd6))
+* **store:** cap the Postgres pool at 2 connections with a 20s idle timeout (POS-1166) ([#42](https://github.com/goldcaddy77/cronfish/issues/42)) ([5ae1adc](https://github.com/goldcaddy77/cronfish/commit/5ae1adcbfcc555f107081bdb6c066a15eced7f4d))
+
+
+### Features
+
+* **models:** send subconscious/* models through Broker (POS-2311) ([#46](https://github.com/goldcaddy77/cronfish/issues/46)) ([78cd9f1](https://github.com/goldcaddy77/cronfish/commit/78cd9f13450a85478f5dbd1a152f66848ec0a424))
+* **runner:** record a clean exit that reports ok:false as a failed run ([#43](https://github.com/goldcaddy77/cronfish/issues/43)) ([dfe7738](https://github.com/goldcaddy77/cronfish/commit/dfe77388ce56dbda064c9610325559a30a82fbb7))
+
 # [0.23.0](https://github.com/goldcaddy77/cronfish/compare/v0.22.0...v0.23.0) (2026-08-31)
 
 
