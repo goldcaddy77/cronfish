@@ -33,5 +33,5 @@ export {
   RUNNER_POOL,
   type PostgresPoolOptions,
 } from "./postgres.ts";
-export { openStore, tryOpenStore } from "./open.ts";
+export { openStore, storeDefinitelyAbsent, tryOpenStore } from "./open.ts";
 export { dbPath, logsRoot } from "./paths.ts";
