@@ -1,3 +1,138 @@
+# [0.24.0](https://github.com/goldcaddy77/cronfish/compare/v0.23.0...v0.24.0) (2026-12-22)
+
+
+### Bug Fixes
+
+* **alerts:** only scheduled runs count as the previous run for recovery (POS-555) ([734e835](https://github.com/goldcaddy77/cronfish/commit/734e835101175ff244954c746d0402d92c576427))
+* **daemon:** beat the heartbeat first and run housekeeping off the tick ([#40](https://github.com/goldcaddy77/cronfish/issues/40)) ([17a5855](https://github.com/goldcaddy77/cronfish/commit/17a585559d25772d34954cc265f80b780d7e4101))
+* **daemon:** reconcile runs orphaned by a daemon restart on boot (POS-953) ([#44](https://github.com/goldcaddy77/cronfish/issues/44)) ([cfd09ab](https://github.com/goldcaddy77/cronfish/commit/cfd09ab48d49131967a1d9919b9ef70e47236fc9))
+* **runner:** keep the concurrency lock held while a killed runner's job still runs (POS-1566) ([#47](https://github.com/goldcaddy77/cronfish/issues/47)) ([9629b0d](https://github.com/goldcaddy77/cronfish/commit/9629b0d59f0bf6b5060b750452e0c7e023cf1921))
+* **runner:** one Postgres connection per job run (POS-1677) ([#45](https://github.com/goldcaddy77/cronfish/issues/45)) ([f28b4ac](https://github.com/goldcaddy77/cronfish/commit/f28b4ac0164db6c720dc2bd0b7ac14a68f144cd6))
+* **store:** cap the Postgres pool at 2 connections with a 20s idle timeout (POS-1166) ([#42](https://github.com/goldcaddy77/cronfish/issues/42)) ([5ae1adc](https://github.com/goldcaddy77/cronfish/commit/5ae1adcbfcc555f107081bdb6c066a15eced7f4d))
+
+
+### Features
+
+* **models:** send subconscious/* models through Broker (POS-2311) ([#46](https://github.com/goldcaddy77/cronfish/issues/46)) ([78cd9f1](https://github.com/goldcaddy77/cronfish/commit/78cd9f13450a85478f5dbd1a152f66848ec0a424))
+* **runner:** record a clean exit that reports ok:false as a failed run ([#43](https://github.com/goldcaddy77/cronfish/issues/43)) ([dfe7738](https://github.com/goldcaddy77/cronfish/commit/dfe77388ce56dbda064c9610325559a30a82fbb7))
+
+# [0.24.0](https://github.com/goldcaddy77/cronfish/compare/v0.23.0...v0.24.0) (2026-12-22)
+
+
+### Bug Fixes
+
+* **alerts:** only scheduled runs count as the previous run for recovery (POS-555) ([734e835](https://github.com/goldcaddy77/cronfish/commit/734e835101175ff244954c746d0402d92c576427))
+* **daemon:** beat the heartbeat first and run housekeeping off the tick ([#40](https://github.com/goldcaddy77/cronfish/issues/40)) ([17a5855](https://github.com/goldcaddy77/cronfish/commit/17a585559d25772d34954cc265f80b780d7e4101))
+* **daemon:** reconcile runs orphaned by a daemon restart on boot (POS-953) ([#44](https://github.com/goldcaddy77/cronfish/issues/44)) ([cfd09ab](https://github.com/goldcaddy77/cronfish/commit/cfd09ab48d49131967a1d9919b9ef70e47236fc9))
+* **runner:** keep the concurrency lock held while a killed runner's job still runs (POS-1566) ([#47](https://github.com/goldcaddy77/cronfish/issues/47)) ([9629b0d](https://github.com/goldcaddy77/cronfish/commit/9629b0d59f0bf6b5060b750452e0c7e023cf1921))
+* **runner:** one Postgres connection per job run (POS-1677) ([#45](https://github.com/goldcaddy77/cronfish/issues/45)) ([f28b4ac](https://github.com/goldcaddy77/cronfish/commit/f28b4ac0164db6c720dc2bd0b7ac14a68f144cd6))
+* **store:** cap the Postgres pool at 2 connections with a 20s idle timeout (POS-1166) ([#42](https://github.com/goldcaddy77/cronfish/issues/42)) ([5ae1adc](https://github.com/goldcaddy77/cronfish/commit/5ae1adcbfcc555f107081bdb6c066a15eced7f4d))
+
+
+### Features
+
+* **models:** send subconscious/* models through Broker (POS-2311) ([#46](https://github.com/goldcaddy77/cronfish/issues/46)) ([78cd9f1](https://github.com/goldcaddy77/cronfish/commit/78cd9f13450a85478f5dbd1a152f66848ec0a424))
+* **runner:** record a clean exit that reports ok:false as a failed run ([#43](https://github.com/goldcaddy77/cronfish/issues/43)) ([dfe7738](https://github.com/goldcaddy77/cronfish/commit/dfe77388ce56dbda064c9610325559a30a82fbb7))
+
+# [0.24.0](https://github.com/goldcaddy77/cronfish/compare/v0.23.0...v0.24.0) (2026-12-22)
+
+
+### Bug Fixes
+
+* **alerts:** only scheduled runs count as the previous run for recovery (POS-555) ([734e835](https://github.com/goldcaddy77/cronfish/commit/734e835101175ff244954c746d0402d92c576427))
+* **daemon:** beat the heartbeat first and run housekeeping off the tick ([#40](https://github.com/goldcaddy77/cronfish/issues/40)) ([17a5855](https://github.com/goldcaddy77/cronfish/commit/17a585559d25772d34954cc265f80b780d7e4101))
+* **daemon:** reconcile runs orphaned by a daemon restart on boot (POS-953) ([#44](https://github.com/goldcaddy77/cronfish/issues/44)) ([cfd09ab](https://github.com/goldcaddy77/cronfish/commit/cfd09ab48d49131967a1d9919b9ef70e47236fc9))
+* **runner:** keep the concurrency lock held while a killed runner's job still runs (POS-1566) ([#47](https://github.com/goldcaddy77/cronfish/issues/47)) ([9629b0d](https://github.com/goldcaddy77/cronfish/commit/9629b0d59f0bf6b5060b750452e0c7e023cf1921))
+* **runner:** one Postgres connection per job run (POS-1677) ([#45](https://github.com/goldcaddy77/cronfish/issues/45)) ([f28b4ac](https://github.com/goldcaddy77/cronfish/commit/f28b4ac0164db6c720dc2bd0b7ac14a68f144cd6))
+* **store:** cap the Postgres pool at 2 connections with a 20s idle timeout (POS-1166) ([#42](https://github.com/goldcaddy77/cronfish/issues/42)) ([5ae1adc](https://github.com/goldcaddy77/cronfish/commit/5ae1adcbfcc555f107081bdb6c066a15eced7f4d))
+
+
+### Features
+
+* **models:** send subconscious/* models through Broker (POS-2311) ([#46](https://github.com/goldcaddy77/cronfish/issues/46)) ([78cd9f1](https://github.com/goldcaddy77/cronfish/commit/78cd9f13450a85478f5dbd1a152f66848ec0a424))
+* **runner:** record a clean exit that reports ok:false as a failed run ([#43](https://github.com/goldcaddy77/cronfish/issues/43)) ([dfe7738](https://github.com/goldcaddy77/cronfish/commit/dfe77388ce56dbda064c9610325559a30a82fbb7))
+
+# [0.24.0](https://github.com/goldcaddy77/cronfish/compare/v0.23.0...v0.24.0) (2026-12-22)
+
+
+### Bug Fixes
+
+* **alerts:** only scheduled runs count as the previous run for recovery (POS-555) ([734e835](https://github.com/goldcaddy77/cronfish/commit/734e835101175ff244954c746d0402d92c576427))
+* **daemon:** beat the heartbeat first and run housekeeping off the tick ([#40](https://github.com/goldcaddy77/cronfish/issues/40)) ([17a5855](https://github.com/goldcaddy77/cronfish/commit/17a585559d25772d34954cc265f80b780d7e4101))
+* **daemon:** reconcile runs orphaned by a daemon restart on boot (POS-953) ([#44](https://github.com/goldcaddy77/cronfish/issues/44)) ([cfd09ab](https://github.com/goldcaddy77/cronfish/commit/cfd09ab48d49131967a1d9919b9ef70e47236fc9))
+* **runner:** keep the concurrency lock held while a killed runner's job still runs (POS-1566) ([#47](https://github.com/goldcaddy77/cronfish/issues/47)) ([9629b0d](https://github.com/goldcaddy77/cronfish/commit/9629b0d59f0bf6b5060b750452e0c7e023cf1921))
+* **runner:** one Postgres connection per job run (POS-1677) ([#45](https://github.com/goldcaddy77/cronfish/issues/45)) ([f28b4ac](https://github.com/goldcaddy77/cronfish/commit/f28b4ac0164db6c720dc2bd0b7ac14a68f144cd6))
+* **store:** cap the Postgres pool at 2 connections with a 20s idle timeout (POS-1166) ([#42](https://github.com/goldcaddy77/cronfish/issues/42)) ([5ae1adc](https://github.com/goldcaddy77/cronfish/commit/5ae1adcbfcc555f107081bdb6c066a15eced7f4d))
+
+
+### Features
+
+* **models:** send subconscious/* models through Broker (POS-2311) ([#46](https://github.com/goldcaddy77/cronfish/issues/46)) ([78cd9f1](https://github.com/goldcaddy77/cronfish/commit/78cd9f13450a85478f5dbd1a152f66848ec0a424))
+* **runner:** record a clean exit that reports ok:false as a failed run ([#43](https://github.com/goldcaddy77/cronfish/issues/43)) ([dfe7738](https://github.com/goldcaddy77/cronfish/commit/dfe77388ce56dbda064c9610325559a30a82fbb7))
+
+# [0.23.0](https://github.com/goldcaddy77/cronfish/compare/v0.22.0...v0.23.0) (2026-08-31)
+
+
+### Features
+
+* inject a system prompt into .md jobs via claude.entrypoint_command ([e7dc8d0](https://github.com/goldcaddy77/cronfish/commit/e7dc8d075918f2561e7607736416ddc7ef3e9cc6))
+
+# [0.22.0](https://github.com/goldcaddy77/cronfish/compare/v0.21.5...v0.22.0) (2026-08-26)
+
+
+### Features
+
+* **schedule:** warn on a cron that pins both day-of-month and month ([#35](https://github.com/goldcaddy77/cronfish/issues/35)) ([679e74f](https://github.com/goldcaddy77/cronfish/commit/679e74fbe926df0c9a9edccabfa29a15e6dd34a1))
+
+## [0.21.5](https://github.com/goldcaddy77/cronfish/compare/v0.21.4...v0.21.5) (2026-08-26)
+
+
+### Bug Fixes
+
+* **daemon:** one sentinel per broken job, not two ([#34](https://github.com/goldcaddy77/cronfish/issues/34)) ([0c7c2ff](https://github.com/goldcaddy77/cronfish/commit/0c7c2ff33c81ffef05516da2e0f51b4847cbacdf))
+
+## [0.21.4](https://github.com/goldcaddy77/cronfish/compare/v0.21.3...v0.21.4) (2026-08-26)
+
+
+### Bug Fixes
+
+* **new:** write before reporting in --json, and let --dir reach into the cron tree ([#33](https://github.com/goldcaddy77/cronfish/issues/33)) ([94f7d4f](https://github.com/goldcaddy77/cronfish/commit/94f7d4f32e7d2bbb2251a165d361f94d96a14f8d))
+
+## [0.21.3](https://github.com/goldcaddy77/cronfish/compare/v0.21.2...v0.21.3) (2026-08-26)
+
+
+### Bug Fixes
+
+* **list:** describe a one-time job by its run_at, not as BAD ([#32](https://github.com/goldcaddy77/cronfish/issues/32)) ([c6aeb7d](https://github.com/goldcaddy77/cronfish/commit/c6aeb7d0178ac486969a6db80c8eb5b1e7d197a4))
+
+## [0.21.2](https://github.com/goldcaddy77/cronfish/compare/v0.21.1...v0.21.2) (2026-08-26)
+
+
+### Bug Fixes
+
+* **oneTime:** cast the flock symbols through unknown (TS2352 in consumers) ([#31](https://github.com/goldcaddy77/cronfish/issues/31)) ([526ad3d](https://github.com/goldcaddy77/cronfish/commit/526ad3d72078ffa303b3b9cb9999aca77493f8cb))
+
+## [0.21.1](https://github.com/goldcaddy77/cronfish/compare/v0.21.0...v0.21.1) (2026-08-26)
+
+
+### Bug Fixes
+
+* **oneTime:** load libc lazily — a top-level dlopen broke every non-macOS import ([#30](https://github.com/goldcaddy77/cronfish/issues/30)) ([11ac9e7](https://github.com/goldcaddy77/cronfish/commit/11ac9e797205a3b8800a0d5304be2d24a049b4c3))
+
+# [0.21.0](https://github.com/goldcaddy77/cronfish/compare/v0.20.0...v0.21.0) (2026-08-26)
+
+
+### Features
+
+* **pkg:** export the authoring seam as cronfish/authoring ([#29](https://github.com/goldcaddy77/cronfish/issues/29)) ([95f98e3](https://github.com/goldcaddy77/cronfish/commit/95f98e3237ef1e3ce51b0e4cc4d5b5dcc338c0fb))
+
+# [0.20.0](https://github.com/goldcaddy77/cronfish/compare/v0.19.0...v0.20.0) (2026-08-26)
+
+
+### Features
+
+* cronfish new — a validated authoring front door, plus a loud load path (CAD-1587) ([#28](https://github.com/goldcaddy77/cronfish/issues/28)) ([4ba584e](https://github.com/goldcaddy77/cronfish/commit/4ba584eed185ef70fe03e64b55f9146b4032cf4f))
+
 # [0.19.0](https://github.com/goldcaddy77/cronfish/compare/v0.18.0...v0.19.0) (2026-07-20)
 
 

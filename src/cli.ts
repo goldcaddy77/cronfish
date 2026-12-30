@@ -11,10 +11,25 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { setFrontmatterKey, setShellFrontmatterKey } from "./frontmatter.ts";
-import { discoverJobs, findJobFile, loadJob, type JobMeta } from "./jobs.ts";
-import { dispatchSchedule, type Dispatched } from "./schedule.ts";
+import {
+  discoverJobs,
+  findJobFile,
+  loadJob,
+  type Concurrency,
+  type JobKind,
+  type JobMeta,
+} from "./jobs.ts";
+import { annualCronWarning, dispatchSchedule, type Dispatched } from "./schedule.ts";
+import {
+  commitNewJob,
+  describeSchedule,
+  planNewJob,
+  previewFires,
+  relativeFromNow,
+  toLocalOffsetIso,
+} from "./authoring.ts";
 import {
   archiveOneTime,
   clearSentinels,
@@ -137,7 +152,7 @@ async function loadLastResults(
   // guarantees that for both backends (a readonly sqlite open of a missing file
   // throws and is caught; postgres never touches the filesystem), so there is
   // no local-file precheck here — one used to live here and made this return
-  // empty forever on a Postgres consumer. See storeDefinitelyAbsent (CAD-1104).
+  // empty forever on a Postgres consumer. See storeDefinitelyAbsent.
   const store = await tryOpenStore(CONSUMER_ROOT, { readonly: true });
   if (!store) return out;
   try {
@@ -175,6 +190,39 @@ function truncate(s: string, max: number): string {
   return s.slice(0, Math.max(1, max - 1)) + "…";
 }
 
+// The "schedule" column for one job.
+//
+// One-time jobs have no `schedule:` AT ALL — that is their contract, enforced
+// at load time. Dispatching their absent schedule therefore always threw, and
+// every healthy one-time job rendered as `BAD(schedule: required)`. That is
+// worse than cosmetic: `BAD` is the loud signal that a job will never fire, so
+// a list that cries wolf on every one-shot job is a list you learn to skim —
+// and a BAD list you skim is one that hides the next real failure. A one-time
+// job is now described by its run_at, and `BAD` is reserved for jobs that
+// genuinely will not run.
+function scheduleCell(j: JobMeta): string {
+  if (j.oneTime) {
+    if (j.runAtMs === undefined) return `BAD(one-time: missing run_at)`;
+    if (j.executedAt) return `once (executed)`;
+    if (!j.enabled) return "—";
+    const status = resolveOneTime(
+      j.runAtMs,
+      j.graceSeconds ?? 0,
+      Date.now(),
+      j.executedAt,
+    );
+    if (status.kind === "past-grace") {
+      return `BAD(one-time: missed its window, past grace)`;
+    }
+    return `once @ ${toLocalOffsetIso(new Date(j.runAtMs))}`;
+  }
+  const d = safeDispatch(j.schedule);
+  if (d.kind === "error") return j.enabled ? `BAD(${d.msg})` : "—";
+  if (d.kind === "manual") return "manual";
+  if (d.kind === "cron") return d.expr;
+  return `every ${d.value}s`;
+}
+
 async function cmdList(): Promise<void> {
   const { jobs, errors } = discoverJobs(CRON_DIR);
   for (const e of errors) console.error(`[cronfish] ${e.path}: ${e.message}`);
@@ -205,17 +253,7 @@ async function cmdList(): Promise<void> {
   ];
   console.log(headers.join("\t"));
   for (const j of jobs) {
-    const d = safeDispatch(j.schedule);
-    let sched: string;
-    if (d.kind === "error") {
-      sched = j.enabled ? `BAD(${d.msg})` : "—";
-    } else if (d.kind === "manual") {
-      sched = "manual";
-    } else if (d.kind === "cron") {
-      sched = d.expr;
-    } else {
-      sched = `every ${d.value}s`;
-    }
+    const sched = scheduleCell(j);
     const lr = lastResults.get(j.slug);
     let resultCell = "—";
     if (lr) {
@@ -312,21 +350,30 @@ async function cmdSync(): Promise<void> {
   // "sync"-class sentinel filenames written this run. Anything still on disk
   // from a prior sync that ISN'T in here gets reaped at the end (self-heal).
   const writtenSentinels = new Set<string>();
+  // Every job that will NOT be scheduled for a reason the author did not ask
+  // for. This is the CAD-1577 fix: a job that cannot load or cannot parse its
+  // schedule used to print one line among dozens and exit 0, so a stalled
+  // runaway-spend watchdog read exactly like a healthy one. Now it lands in a
+  // summary block, writes a durable sentinel, and makes sync exit non-zero.
+  const failures: { slug: string; reason: string }[] = [];
+  // `sentinel: false` for cases that write their own durable ("run"-class)
+  // sentinel below — a past-grace one-time must not get two files.
+  const fail = (slug: string, reason: string, sentinel = true): void => {
+    failures.push({ slug, reason });
+    if (!sentinel) return;
+    const written = writeSentinel(CRON_DIR, slug, reason, "sync");
+    writtenSentinels.add(basename(written));
+  };
+
   for (const e of errors) {
     console.error(`[cronfish] ${e.path}: ${e.message}`);
-    // Bad YAML / invalid run_at on a one-time file → sentinel. Any other
-    // discovery error lands in the .errors folder too if it's under
-    // cron/one-time/ since silent-skip is the failure mode we're killing.
-    if (e.path.includes(`/${"one-time"}/`)) {
-      const slug = e.path.split("/").pop() ?? "unknown";
-      const written = writeSentinel(
-        CRON_DIR,
-        slug,
-        `discovery error: ${e.message}`,
-        "sync",
-      );
-      writtenSentinels.add(basename(written));
-    }
+    // A file in cron/ that cannot be parsed is a job that will never run.
+    // It gets a sentinel regardless of where it sits — one-time jobs used to
+    // be the only ones covered, which is how a bad recurring job stayed quiet.
+    fail(
+      relative(CRON_DIR, e.path) || (e.path.split("/").pop() ?? "unknown"),
+      `discovery error: ${e.message}`,
+    );
   }
 
   // Warn loudly when a .md job declares a runner that isn't registered in
@@ -344,6 +391,14 @@ async function cmdSync(): Promise<void> {
     // ThrottleInterval). A faster `schedule:` silently fires no quicker than
     // every 10s, so warn rather than let it look like it works. Moot in
     // daemon mode — the 1s tick loop handles sub-10s schedules fine.
+    // A one-shot job wearing a recurring costume (CAD-1585). Parses fine,
+    // installs fine, and fires again next year — so no amount of validation
+    // at CREATE time catches it on a hand-written file. Checked on the
+    // outcome instead, which works however the file got there.
+    if (j.enabled && !j.oneTime) {
+      const annual = annualCronWarning(j.schedule);
+      if (annual) console.error(`[cronfish] WARN ${j.slug}: ${annual}`);
+    }
     const d = safeDispatch(j.schedule);
     if (!daemonMode && d.kind === "seconds" && d.value < 10) {
       console.error(
@@ -367,7 +422,10 @@ async function cmdSync(): Promise<void> {
       decision.reason !== "one-time: already executed"
     ) {
       console.error(`[cronfish] ${j.slug}: ${decision.reason}`);
-      if (j.oneTime && decision.reason?.startsWith("one-time past grace:")) {
+      const pastGrace =
+        !!j.oneTime && decision.reason.startsWith("one-time past grace:");
+      fail(j.slug, decision.reason, !pastGrace);
+      if (pastGrace) {
         // A past-grace one-time file would otherwise be re-discovered on
         // EVERY sync and re-write a sentinel forever. Record one durable
         // ("run"-class, never reaped) sentinel so the missed window is
@@ -470,6 +528,21 @@ async function cmdSync(): Promise<void> {
   const reaped = reapStaleSentinels(CRON_DIR, writtenSentinels);
   if (reaped > 0) console.log(`[cronfish] cleared ${reaped} resolved sentinel(s)`);
 
+  if (failures.length > 0) {
+    // Loud, last, and non-zero. Silence must mean healthy — a job that will
+    // never fire can no longer be one grey line scrolled off the top.
+    console.error(
+      `\n[cronfish] ✗ sync completed with ${failures.length} job(s) that will NOT run:`,
+    );
+    for (const f of failures) console.error(`[cronfish]   ${f.slug}: ${f.reason}`);
+    console.error(
+      `[cronfish] fix the file(s) and re-run \`cronfish sync\`; \`cronfish errors\` lists the durable sentinels.\n` +
+        `[cronfish] create jobs with \`cronfish new\` — it validates the schedule and previews the fire times before writing.`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   console.log("[cronfish] sync complete");
 }
 
@@ -558,8 +631,7 @@ const DAEMON_FRESH_MS = 10_000;
 // a fresh consumer must stay side-effect free, same as loadLastResults).
 // `tryOpenStore` is fail-soft for both backends, so no local-file precheck: the
 // one that used to sit here checked for a SQLite file on a Postgres consumer,
-// where it can never exist, and so reported a live daemon dead for 20 days
-// (CAD-1104). Absence is only ever a local question for sqlite.
+// where it can never exist, and so reported a live daemon dead. Absence is only ever a local question for sqlite.
 async function peekHeartbeat(): Promise<DaemonHeartbeatRow | null> {
   const store = await tryOpenStore(CONSUMER_ROOT, { readonly: true });
   if (!store) return null;
@@ -1083,31 +1155,242 @@ async function cmdAlertsTest(adapterName?: string): Promise<void> {
 }
 
 function cmdNext(slug?: string, n = 5): void {
-  const { jobs } = discoverJobs(CRON_DIR);
+  const { jobs, errors } = discoverJobs(CRON_DIR);
   const targets = slug ? jobs.filter((j) => j.slug === slug) : jobs;
+  if (slug && targets.length === 0) {
+    throw new Error(`no job with slug "${slug}" (see \`cronfish list\`)`);
+  }
+  const now = new Date();
+  let bad = 0;
+  // A file that won't even load has no fire times to preview. Reporting only
+  // the jobs that DID load would make a broken cron/ read as a healthy one.
+  if (!slug) {
+    for (const e of errors) {
+      bad++;
+      console.error(`${relative(CRON_DIR, e.path)}: ${e.message}`);
+    }
+  }
   for (const j of targets) {
     try {
-      const d = dispatchSchedule(j.schedule);
-      if (d.kind === "manual") {
+      if (j.oneTime) {
+        if (j.runAtMs === undefined) throw new Error("missing run_at");
+        const at = new Date(j.runAtMs);
+        const note = j.executedAt ? " (already executed)" : "";
+        console.log(
+          `${j.slug}\tone-time\t→\t${toLocalOffsetIso(at)} (${relativeFromNow(at, now)})${note}`,
+        );
+        continue;
+      }
+      const fires = previewFires(j.schedule as string | number, n, now);
+      if (!fires.length) {
         console.log(`${j.slug}\tmanual (no autoschedule)`);
         continue;
       }
-      if (d.kind === "seconds") {
-        const now = Date.now();
-        const fires = Array.from({ length: n }, (_, i) =>
-          new Date(now + (i + 1) * d.value * 1000).toISOString(),
-        );
-        console.log(`${j.slug}\tevery ${d.value}s\t→\t${fires.join(", ")}`);
-        continue;
-      }
       console.log(
-        `${j.slug}\tcron "${d.expr}" (preview not implemented for cron)`,
+        `${j.slug}\t${describeSchedule(j.schedule as string | number)}\t→\t${fires
+          .map((f) => `${toLocalOffsetIso(f)} (${relativeFromNow(f, now)})`)
+          .join(", ")}`,
       );
     } catch (e) {
+      bad++;
       console.error(`${j.slug}: ${(e as Error).message}`);
     }
   }
+  // A schedule that cannot be previewed is a schedule that will never fire.
+  // Exit non-zero so a script or an agent cannot read this as "looks fine".
+  if (bad > 0) process.exitCode = 1;
 }
+
+// --- cronfish new ---
+
+function bodyFromFile(path: string): string {
+  if (path === "-") return readFileSync(0, "utf-8");
+  if (!existsSync(path)) throw new Error(`--body-file ${path}: no such file`);
+  return readFileSync(path, "utf-8");
+}
+
+function cmdNew(rest: string[]): void {
+  const flags = new Map<string, string>();
+  const bools = new Set<string>();
+  const VALUE_FLAGS = new Set([
+    "--kind",
+    "--schedule",
+    "--at",
+    "--body",
+    "--body-file",
+    "--description",
+    "--model",
+    "--timeout",
+    "--retries",
+    "--concurrency",
+    "--grace",
+    "--dir",
+    "--count",
+  ]);
+  const BOOL_FLAGS = new Set(["--disabled", "--enabled", "--force", "--dry-run", "--json"]);
+  let name: string | undefined;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (VALUE_FLAGS.has(a)) {
+      const v = rest[++i];
+      if (v === undefined) throw new Error(`${a} needs a value`);
+      flags.set(a, v);
+      continue;
+    }
+    if (BOOL_FLAGS.has(a)) {
+      bools.add(a);
+      continue;
+    }
+    if (a.startsWith("--")) {
+      throw new Error(
+        `unknown flag ${a} — run \`cronfish new\` with no arguments for usage`,
+      );
+    }
+    if (name !== undefined) {
+      throw new Error(
+        `unexpected extra argument "${a}" — the job name must be a single token (quote it: cronfish new "nightly backup")`,
+      );
+    }
+    name = a;
+  }
+  if (!name) {
+    console.error(NEW_USAGE);
+    process.exit(2);
+  }
+
+  const int = (f: string): number | undefined => {
+    const v = flags.get(f);
+    if (v === undefined) return undefined;
+    if (!/^\d+$/.test(v)) throw new Error(`${f} must be a non-negative integer, got "${v}"`);
+    return parseInt(v, 10);
+  };
+  const concurrency = flags.get("--concurrency");
+  if (concurrency !== undefined && concurrency !== "skip" && concurrency !== "queue") {
+    throw new Error(`--concurrency must be "skip" or "queue", got "${concurrency}"`);
+  }
+  if (flags.has("--body") && flags.has("--body-file")) {
+    throw new Error("pick one: --body or --body-file");
+  }
+
+  const spec_schedule = flags.get("--schedule");
+  const plan = planNewJob(
+    CRON_DIR,
+    {
+      name,
+      kind: (flags.get("--kind") ?? "md") as JobKind,
+      schedule: spec_schedule,
+      runAt: flags.get("--at"),
+      dir: flags.get("--dir"),
+      body: flags.has("--body-file")
+        ? bodyFromFile(flags.get("--body-file")!)
+        : flags.get("--body"),
+      description: flags.get("--description"),
+      model: flags.get("--model"),
+      timeout: int("--timeout"),
+      retries: int("--retries"),
+      concurrency: concurrency as Concurrency | undefined,
+      graceSeconds: int("--grace"),
+      enabled: bools.has("--disabled") ? false : true,
+      force: bools.has("--force"),
+    },
+    int("--count") ?? 3,
+  );
+
+  const dryRun = bools.has("--dry-run");
+
+  if (bools.has("--json")) {
+    // Write FIRST, then report. Emitting `"written": true` and only then
+    // attempting the write means a failed write (EACCES, a full disk, a
+    // round-trip rejection) leaves a machine-readable claim on stdout that
+    // the job exists when it does not — the exact shape of bug this command
+    // was built to eliminate, on the path agents are told to use.
+    if (!dryRun) commitNewJob(CRON_DIR, plan);
+    console.log(
+      JSON.stringify(
+        {
+          slug: plan.slug,
+          path: plan.path,
+          kind: plan.kind,
+          one_time: plan.oneTime,
+          enabled: plan.enabled,
+          schedule: plan.summary,
+          next_fires: plan.fires.map((f) => toLocalOffsetIso(f)),
+          written: !dryRun,
+          overwrote: !dryRun && plan.overwrite,
+          content: plan.content,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  // The fire times go out BEFORE the write. "I hope this parses" becomes
+  // "I watched it resolve to 2026-08-29 09:07."
+  const now = new Date();
+  console.log(`\n  ${plan.slug}  (${plan.relPath})`);
+  console.log(`  schedule: ${plan.summary}`);
+  if (plan.fires.length === 0) {
+    console.log(`  next:     never — manual jobs only fire via \`cronfish run ${plan.slug}\``);
+  } else {
+    plan.fires.forEach((f, i) => {
+      console.log(
+        `  ${i === 0 ? "next:    " : "         "} ${toLocalOffsetIso(f)}  (${relativeFromNow(f, now)})`,
+      );
+    });
+  }
+  const annual = plan.oneTime ? null : annualCronWarning(spec_schedule);
+  if (annual) console.log(`  ⚠ ${annual}`);
+  if (!plan.enabled) {
+    console.log(
+      `  enabled:  NO${
+        flags.has("--body") || flags.has("--body-file")
+          ? ""
+          : " — placeholder body; fill it in, then `cronfish enable " + plan.slug + "`"
+      }`,
+    );
+  }
+  console.log("");
+
+  if (dryRun) {
+    console.log(plan.content);
+    console.log(`[cronfish] --dry-run: nothing written`);
+    return;
+  }
+
+  commitNewJob(CRON_DIR, plan);
+  console.log(
+    `[cronfish] wrote ${plan.relPath}${plan.overwrite ? " (overwrote)" : ""} — validated by loading it back`,
+  );
+  console.log(`[cronfish] next: \`cronfish sync\` (a live daemon picks it up within ~1s on its own)`);
+}
+
+const NEW_USAGE = `usage: cronfish new <name> (--schedule <expr> | --at <when>) [flags]
+
+  exactly one of:
+    --schedule <expr>     recurring — cron "M H DOM MON DOW", "every day at 07:20",
+                          "every monday at 9", "every 5 minutes", "5m", 300, "manual"
+    --at <when>           one-time — ISO timestamp or "+90m". Fires once, then
+                          archives itself. Written to cron/one-time/.
+
+  flags:
+    --kind md|ts|sh       job kind (default md — the body is handed to an agent CLI)
+    --body <text>         the prompt (.md) or the script (.ts/.sh)
+    --body-file <path>    read the body from a file ("-" for stdin)
+    --description <text>  one-line description
+    --model <name>        .md only (default haiku)
+    --timeout <seconds>   hard kill after N seconds
+    --retries <n>         retry a failed run N times
+    --concurrency skip|queue    what to do when the previous run is still going
+    --grace <seconds>     one-time only: how late a missed fire may still run
+    --dir <subpath>       create under cron/<subpath>/ (recurring only; cron/ is a tree)
+    --enabled             arm it (the default; the explicit form)
+    --disabled            write it, don't arm it
+    --force               overwrite an existing job of the same name
+    --dry-run             print the file and the fire times; write nothing
+    --json                machine-readable plan (for agents and scripts)
+    --count <n>           how many fire times to preview (default 3)`;
 
 // --- cronfish init ---
 
@@ -1209,7 +1492,7 @@ async function pruneLedgerRows(
   // Unlike the read-only peeks above this opens for WRITE, and a sqlite open
   // creates the db — hence a real guard, but a backend-aware one. The
   // backend-blind version silently skipped ledger pruning entirely on a
-  // Postgres consumer, so retention quietly stopped being enforced (CAD-1104).
+  // Postgres consumer, so retention quietly stopped being enforced.
   if (storeDefinitelyAbsent(CONSUMER_ROOT)) return null;
   const store = await openStore(CONSUMER_ROOT);
   try {
@@ -1310,7 +1593,8 @@ function cmdInit(): void {
   }
   ensureGitignoreBlock();
   console.log(
-    "\nNext: edit cron/hello.md, cron/touch.ts, or cron/ping.sh, flip `enabled: true`, run `cronfish sync`.",
+    "\nNext: edit cron/hello.md, cron/touch.ts, or cron/ping.sh, flip `enabled: true`, run `cronfish sync`." +
+      "\nCreate your first real job with `cronfish new <name> --schedule <expr>` — it validates and previews the fire times before writing.",
   );
 }
 
@@ -1342,9 +1626,13 @@ function usage(): void {
 
 usage:
   cronfish init                       scaffold cron/hello.md + cron/touch.ts + cron/ping.sh
+  cronfish new <name> --schedule <expr>   create a recurring job — validates, previews fire times, then writes
+  cronfish new <name> --at <when>         create a one-time job in cron/one-time/ (fires once, then archives)
+                  [--kind md|ts|sh] [--body <text> | --body-file <path>] [--dry-run] [--json]
   cronfish list                       show every job + state
-  cronfish next [slug] [N]            preview the next N fire times (default 5)
+  cronfish next [slug] [N]            preview the next N fire times (default 5); non-zero if any job can't be scheduled
   cronfish sync                       reconcile cron/ ↔ launchd (auto-prunes logs + ledger rows if retention is set)
+                                      exits non-zero if ANY job failed to load or schedule — silence means healthy
   cronfish prune [slug] [--dry-run]   delete old per-run logs + ledger rows per retention config
                   [--max-age-days N] [--max-runs N]   (override config; default max_age_days=30 if unset)
   cronfish enable <slug>              flip enabled, then sync
@@ -1389,6 +1677,9 @@ async function main(): Promise<void> {
       return;
     case "init":
       cmdInit();
+      return;
+    case "new":
+      cmdNew(rest);
       return;
     case "list":
       await cmdList();

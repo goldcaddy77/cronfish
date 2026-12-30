@@ -14,7 +14,7 @@
 // launchd `StartCalendarInterval` only accepts single ints per field, so we
 // never emit `*/N` cron expressions — those become seconds intervals instead.
 
-import { parseFriendly } from "./parsers/friendly.ts";
+import { FRIENDLY_FORMS, parseFriendly } from "./parsers/friendly.ts";
 
 export type Dispatched =
   | { kind: "cron"; expr: string }
@@ -134,6 +134,25 @@ export function parseMissedAfter(input: string | number | undefined): number | n
   return null;
 }
 
+// Targeted nudges for the human forms people reach for that we deliberately
+// refuse to guess at. A vague accepted-forms list is not enough when the
+// caller wrote something that reads perfectly (CAD-1577).
+function friendlyHint(s: string): string {
+  if (/^every (day|night)$/.test(s)) {
+    return ` — ambiguous: say "every 1 days" (interval from now) or "every day at 9:00" (calendar)`;
+  }
+  if (/^every (morning|afternoon|evening|night)\b/.test(s)) {
+    return ` — no defensible hour; name it: "every day at 8:00"`;
+  }
+  if (/^every (weekday|weekend)\b/.test(s)) {
+    return ` — day-of-week ranges are not expressible in launchd; write one job per day, e.g. "every monday at 9:00"`;
+  }
+  if (/\bat\b/.test(s)) {
+    return ` — the time-of-day part did not parse; use "9", "07:20", "3pm", or ":15" after "every hour"`;
+  }
+  return "";
+}
+
 export function dispatchSchedule(
   input: string | number | undefined,
 ): Dispatched {
@@ -171,9 +190,10 @@ export function dispatchSchedule(
     const f = parseFriendly(s);
     if (!f) {
       throw new Error(
-        `schedule: unrecognized human form "${input}" — try "every N seconds|minutes|hours|days"`,
+        `schedule: unrecognized human form "${input}"${friendlyHint(s)} — accepted: ${FRIENDLY_FORMS.join("; ")}`,
       );
     }
+    if (f.kind === "cron") return { kind: "cron", expr: validateCronExpr(f.expr) };
     return f;
   }
 
@@ -184,5 +204,41 @@ export function dispatchSchedule(
 
   throw new Error(
     `schedule: unsupported "${input}" — use cron "M H DOM MON DOW", "every N <unit>", seconds (60, "5m"), or "manual"`,
+  );
+}
+
+// A cron expression with BOTH day-of-month and month pinned fires roughly
+// once a YEAR. Sometimes that is genuinely what you want; far more often it
+// is a one-shot job wearing a recurring costume — someone wanted "9:07 on
+// Aug 29" and reached for the only key they knew, not realising it fires
+// again next August and every August after.
+//
+// That is CAD-1585, and it is the failure a create-command alone cannot
+// prevent: a hand-written file with this schedule parses perfectly, installs
+// cleanly, and passes every guard, because nothing about it is invalid — it
+// is merely not what was meant. So the check has to look at the OUTCOME, not
+// at how the file was authored. Provenance is unobservable by design (files
+// are the source of truth and carry no watermark); shape is not.
+//
+// A warning, never an error: annual jobs are real. It just has to name the
+// alternative, because the person who made this mistake did not know the
+// alternative existed.
+export function annualCronWarning(
+  schedule: string | number | undefined,
+): string | null {
+  let d: Dispatched;
+  try {
+    d = dispatchSchedule(schedule);
+  } catch {
+    return null; // an unparseable schedule is a louder problem, reported elsewhere
+  }
+  if (d.kind !== "cron") return null;
+  const [, , dom, mon] = d.expr.split(/\s+/);
+  if (dom === "*" || mon === "*") return null;
+  return (
+    `cron "${d.expr}" pins both a day-of-month and a month, so it fires ONCE A YEAR` +
+    ` — and again every year after. If you meant it to run a single time, that is a` +
+    ` one-time job: \`cronfish new <name> --at <timestamp>\` (writes cron/one-time/,` +
+    ` fires once, then archives itself). If an annual job IS what you want, ignore this.`
   );
 }

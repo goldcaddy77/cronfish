@@ -38,6 +38,7 @@ import type {
   RunHistoryRow,
   RunRequestRow,
   RunRequestStatusRow,
+  RunningInvocationRow,
 } from "./interface.ts";
 import { RUN_REQUEST_EXPIRY_MS } from "./interface.ts";
 import { buildPostgresQueries, type PgQuery } from "./postgres-queries.ts";
@@ -55,6 +56,56 @@ interface BunSql extends BunSqlTx {
   (strings: TemplateStringsArray, ...vals: unknown[]): Promise<
     Record<string, unknown>[]
   >;
+}
+
+// Connection pool bounds. `idleTimeout` is in seconds (Bun.sql's unit).
+export const DEFAULT_POOL_MAX = 2;
+export const DEFAULT_POOL_IDLE_TIMEOUT_S = 20;
+
+export interface PostgresPoolOptions {
+  // Maximum pooled connections. Default DEFAULT_POOL_MAX.
+  max?: number;
+  // Seconds an idle connection stays open before it is closed; 0 keeps it
+  // open until the store closes. Default DEFAULT_POOL_IDLE_TIMEOUT_S.
+  idleTimeout?: number;
+}
+
+export interface PostgresStoreOptions extends PostgresPoolOptions {
+  url: string;
+  schema: string;
+}
+
+// The pool a job runner opens: exactly one connection for the life of the run.
+//
+// A runner is a short-lived process that writes its ledger rows one statement
+// at a time and never runs two queries at once, so a second slot is pure cost:
+// Bun.sql opens every slot it is allowed, and each new Postgres connection is a
+// fresh server backend. With many runs an hour that churn adds up, so the
+// runner takes one slot. It also never lets that slot idle out: a run that
+// outlives the idle timeout would otherwise close it mid-job and open a new one
+// at finish. Holding one quiet connection for the run is cheaper than
+// reconnecting, and `close()` at the end of the run releases it.
+export const RUNNER_POOL: Readonly<Required<PostgresPoolOptions>> = {
+  max: 1,
+  idleTimeout: 0,
+};
+
+interface BunSqlOptions {
+  url: string;
+  max: number;
+  idleTimeout: number;
+}
+
+// The exact options handed to Bun.sql, with defaults applied. Exported so a
+// test can assert what reaches the pool without opening a connection.
+export function poolOptions(
+  opts: Pick<PostgresStoreOptions, "url" | "max" | "idleTimeout">,
+): BunSqlOptions {
+  return {
+    url: opts.url,
+    max: opts.max ?? DEFAULT_POOL_MAX,
+    idleTimeout: opts.idleTimeout ?? DEFAULT_POOL_IDLE_TIMEOUT_S,
+  };
 }
 
 function nowIso(): string {
@@ -90,12 +141,18 @@ export class PostgresStore implements CronStore {
 
   // Connect and migrate. `schema` is validated as an identifier inside
   // buildPostgresQueries, so an injection attempt throws here, before any DDL.
-  static async open(opts: {
-    url: string;
-    schema: string;
-  }): Promise<PostgresStore> {
-    const SQL = (Bun as unknown as { SQL: new (url: string) => BunSql }).SQL;
-    const sql = new SQL(opts.url);
+  //
+  // The pool is deliberately small. Bun's default is 10 connections with no idle
+  // timeout, and it fills every slot shortly after the first query, so each
+  // short-lived job process would pin 10 backends for its whole life. A store
+  // issues sequential statements, and its transactions only ever use the
+  // connection they reserved, so 2 never deadlocks: at most one long
+  // transaction (the daemon's ledger prune) and the tick's statements share it,
+  // and extra statements queue rather than fail. Callers may override both.
+  static async open(opts: PostgresStoreOptions): Promise<PostgresStore> {
+    const SQL = (Bun as unknown as { SQL: new (o: BunSqlOptions) => BunSql })
+      .SQL;
+    const sql = new SQL(poolOptions(opts));
     const store = new PostgresStore(sql, opts.schema);
     await store.migrate();
     return store;
@@ -304,6 +361,30 @@ export class PostgresStore implements CronStore {
         result_truncated: result?.truncated ? 1 : 0,
       }),
     );
+  }
+
+  // See CronStore.reconcileRunningInvocations. The flip count comes from
+  // Bun.sql's affected-row `.count` (no RETURNING, so the array is empty).
+  async reconcileRunningInvocations(
+    isOrphan: (row: RunningInvocationRow) => boolean,
+  ): Promise<number> {
+    const rows = await this.run(this.#q.listRunning());
+    const now = nowIso();
+    let flipped = 0;
+    for (const r of rows) {
+      const row: RunningInvocationRow = {
+        id: reqNum(r.id),
+        slug: String(r.slug),
+        started_at: String(r.started_at),
+        timeout_s: num(r.timeout_s),
+        retries: num(r.retries) ?? 0,
+      };
+      if (!isOrphan(row)) continue;
+      flipped += affected(
+        await this.run(this.#q.reconcileRunning(row.id, now)),
+      );
+    }
+    return flipped;
   }
 
   async setInvocationAlert(
@@ -683,6 +764,7 @@ export class PostgresStore implements CronStore {
     await this.#sql.begin(async (tx) => {
       const exec = async (q: PgQuery) => tx.unsafe(q.text, q.values);
       for (const { job, cutoff } of plan) {
+        if (opts.signal?.aborted) break;
         // Bun.sql exposes affected-row count via the result array's `.count`
         // (the query returns no rows, so length is 0); read it defensively.
         const dm = await exec(this.#q.pruneDeleteMissed(job.id, cutoff));

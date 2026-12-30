@@ -18,7 +18,7 @@ The pitch in one file. This is a complete, scheduled cron job:
 
 ```markdown
 ---
-schedule: "every morning at 8"
+schedule: "every day at 8:00"
 model: sonnet
 ---
 
@@ -28,6 +28,8 @@ one-paragraph brief to the #daily Slack channel.
 
 Drop it in `cron/`, run `cronfish sync`, and launchd runs it every morning — the body _is_ the job,
 handed to an LLM at fire time. No script to write, no glue code. **Markdown is a valid cron job.**
+(Or let [`cronfish new`](#creating-a-job--cronfish-new) write it for you — it validates the schedule
+and shows the next fire times before anything lands on disk.)
 
 When the work _is_ deterministic — a backup, a sync, a healthcheck — write it as `.ts` (Bun) or
 `.sh` (bash) instead. Same frontmatter, same `cronfish sync`, no LLM in the loop. One scheduler,
@@ -74,6 +76,70 @@ bunx cronfish enable hello-md    # flip on, sync to launchd
 bunx cronfish list               # see what's scheduled and what's loaded
 ```
 
+## Creating a job — `cronfish new`
+
+You can hand-write a file into `cron/` and cronfish will pick it up; files are the storage and the
+source of truth, and always will be. But `cronfish new` is the front door, because a hand-written
+schedule that doesn't parse is a job that never fires:
+
+```bash
+cronfish new "spend watchdog" --schedule "every day at 07:20" \
+  --body "Check today's API spend and alert if it's over budget."
+
+  spend-watchdog-md  (spend-watchdog.md)
+  schedule: cron "20 7 * * *" (local time)
+  next:     2026-08-27T07:20:00-04:00  (in 21h 6m)
+            2026-08-28T07:20:00-04:00  (in 1d 21h 6m)
+            2026-08-29T07:20:00-04:00  (in 2d 21h 6m)
+
+[cronfish] wrote spend-watchdog.md — validated by loading it back
+```
+
+The resolved fire times print **before** anything is written. That's the point: "I hope this
+parses" becomes "I watched it resolve to Aug 27 at 07:20." Four guarantees:
+
+- The schedule is checked by the same parser the daemon uses, so "it validated" and "it will fire"
+  cannot diverge.
+- Recurring and one-time are an explicit either/or — `--schedule` or `--at`, never both. A
+  recurring cron expression pinned to a single date (`7 9 29 8 *`) is not a one-shot job; it fires
+  again next year. `--at` writes a real one-time job into `cron/one-time/`.
+- The written file is read back through cronfish's real loader before the command succeeds. Exit 0
+  means the job is loadable, not merely written.
+- Nothing is written on any validation failure.
+
+```bash
+cronfish new "flip back" --at 2026-08-29T09:07 --body "Flip the ranking model back."
+cronfish new diskcheck --kind sh --schedule "every 6 hours" --body-file ./check.sh
+cronfish new nightly --schedule "0 3 * * *" --body-file - --dry-run   # preview, write nothing
+cronfish new botjob --schedule "every 15 minutes" --body "..." --json  # machine-readable plan
+```
+
+`cron/` is a tree, so `--dir` reaches into it: `cronfish new triage --dir email --schedule "every
+10 minutes" --body-file ./triage.ts` writes `cron/email/triage.ts` (slug `email/triage-ts`).
+One-time jobs ignore it — `cron/one-time/` is what makes them one-time.
+
+Run `cronfish new` with no arguments for the full flag list (`--kind`, `--description`, `--model`,
+`--timeout`, `--retries`, `--concurrency`, `--grace`, `--dir`, `--enabled`/`--disabled`, `--force`,
+`--count`).
+
+**Agents and scripts should use `--json`**: it emits the slug, the resolved schedule, the next fire
+times, and the file contents as structured output, and still fails loudly on a bad schedule. The
+write happens *before* the report, so a JSON object on stdout always describes a file that exists —
+a failed write produces no stdout and a non-zero exit, never `"written": true`.
+
+The same seam is importable, for a tool that wants to preview before committing:
+
+```ts
+import { planNewJob, commitNewJob, previewFires } from "cronfish/authoring";
+
+const plan = planNewJob("./cron", { name: "nightly", kind: "sh", schedule: "0 3 * * *", body: "..." });
+console.log(plan.fires); // show the user, get a yes
+commitNewJob("./cron", plan);
+```
+
+`planNewJob` is pure — it validates and renders but touches nothing. `commitNewJob` writes and
+round-trips. `cronfish/schedule` exports `dispatchSchedule` if you only need to validate a string.
+
 ## Where jobs live
 
 `cron/` is a tree, not a flat directory. Any `.md`, `.ts`, or `.sh` file at any depth is a job.
@@ -103,6 +169,7 @@ enabled: true # default true
 timeout: 300 # seconds; runner kills past this
 retries: 0 # retry count on non-zero exit
 concurrency: skip # skip | queue
+entrypoint: true # default true; false skips the claude.entrypoint_command prelude for this job
 ---
 
 Anything you'd type into a fresh Claude session — tools, files, prompts.
@@ -110,7 +177,9 @@ Anything you'd type into a fresh Claude session — tools, files, prompts.
 
 Cronfish shells to `claude --dangerously-skip-permissions --model <id> -p <body>` with `cwd =
 consumer repo root`, so the job inherits your project's `.claude/` config (tools, MCP servers,
-permissions) and your global `~/.claude/`.
+permissions) and your global `~/.claude/`. When `claude.entrypoint_command` is configured (see
+[Config](#config--cronfishjson-optional-at-repo-root)), its output is passed as
+`--append-system-prompt`; set `entrypoint: false` to opt a single job out.
 
 ### TypeScript — `cron/<slug>.ts`
 
@@ -173,17 +242,31 @@ multi-step work. Local providers serve one request at a time — set `concurrenc
 overlapping jobs.
 
 For a **[Subconscious](https://subconscious.dev)-hosted model**, use the id verbatim with its
-`subconscious/` prefix — e.g. `subconscious/glm-5.2`. Same mechanics as `local:` (base URL +
-slot overrides injected at spawn), pointed at `https://api.subconscious.dev` and authenticated
-with `SUBCONSCIOUS_API_KEY` from the consumer `.env` (scope it into the job with
-`env: [SUBCONSCIOUS_API_KEY]`). Override the endpoint with `SUBCONSCIOUS_BASE_URL`. The job
-fails with a clear error if the key is unset.
+`subconscious/` prefix, e.g. `subconscious/glm-5.3`. Same mechanics as `local:` (base URL +
+slot overrides injected at spawn), but the call goes **through Broker**, which holds the
+Subconscious key: the base URL is `<BROKER_URL>/v/subconscious` and the bearer is the host
+process's `BROKER_TOKEN`, built by `broker('subconscious')` from
+[`@goldcaddy77/broker`](https://github.com/goldcaddy77/broker/blob/main/docs/client.md). That
+package is an optional peer dependency: the host that runs cronfish installs it, so the call rides
+the host's own Broker caller (inside the agents repo, `agents-server`). Each call carries
+`x-broker-purpose: cronfish` and `x-broker-label: cronfish:<job slug>` for Broker's spend rows.
+
+Missing `BROKER_URL`, `BROKER_TOKEN` or the package fails the run with a clear error; it never
+falls back quietly. The keyed backup (`SUBCONSCIOUS_API_KEY`, straight to
+`https://api.subconscious.dev`, or `SUBCONSCIOUS_BASE_URL`) is used only when Broker does not
+answer at all, or when `CRONFISH_BROKER_DIRECT=subconscious` (or `all`) is set, and the run log
+then carries a `[runner] route: WARN subconscious DIRECT ...` line saying why. cronfish never
+sets `ANTHROPIC_API_KEY`, and it strips an inherited one from every `local:` and `subconscious/`
+child; on the Broker path the child also gets no `SUBCONSCIOUS_API_KEY`.
 
 ## One-shot jobs — `cron/one-time/`
 
-Drop a `.md`, `.ts`, or `.sh` under `cron/one-time/` to schedule a job that
-fires **exactly once** at a `run_at` timestamp, then archives itself. Same
-file format as recurring jobs except `schedule:` is replaced by `run_at:`.
+A job under `cron/one-time/` fires **exactly once** at a `run_at` timestamp,
+then archives itself. Same file format as recurring jobs except `schedule:` is
+replaced by `run_at:`. Create one with `cronfish new <name> --at <when>`, which
+refuses a timestamp in the past and puts the file in the right folder — a
+recurring cron expression pinned to a single date is the wrong shape and fires
+again next year.
 
 ```yaml
 ---
@@ -230,15 +313,41 @@ same folder without them being reaped.
 
 Smoke-test template: `templates/_examples/one-time/echo-at.md`.
 
-## `schedule:` — one key, five shapes
+## `schedule:` — one key, six shapes
 
-| Input                     | Meaning                                       |
-| ------------------------- | --------------------------------------------- |
-| `"0 9 * * *"`             | cron (5 fields, integers or `*`)              |
-| `"every 5 minutes"`       | human (`every minute`, `every N hours`, etc.) |
-| `60`                      | bare number → seconds                         |
-| `"60s"` / `"5m"` / `"1d"` | compact unit suffix                           |
-| `"manual"`                | no autoschedule; run only via `cronfish run`  |
+| Input                     | Meaning                                                          |
+| ------------------------- | ---------------------------------------------------------------- |
+| `"0 9 * * *"`             | cron (5 fields, integers or `*`)                                 |
+| `"every day at 07:20"`    | human calendar → cron. Also `every monday at 8:30`, `every hour at :15` |
+| `"every 5 minutes"`       | human interval (`every minute`, `every N hours`, etc.)           |
+| `60`                      | bare number → seconds                                            |
+| `"60s"` / `"5m"` / `"1d"` | compact unit suffix                                              |
+| `"manual"`                | no autoschedule; run only via `cronfish run`                     |
+
+The two human families are different things and it matters: **`at` pins a wall-clock time** and
+lowers to a cron expression evaluated in local time (DST-correct). Everything else lowers to a
+fixed interval measured from the last run. Times accept `9`, `07:20`, `3pm`, `8:05 AM`.
+
+A few readable-looking forms are **deliberately refused** rather than guessed at, with an error
+that names the fix:
+
+### One-shot jobs wearing a recurring costume
+
+A cron with both a day-of-month and a month pinned — `7 9 29 8 *` — fires **once a year, every
+year**. Almost always the author wanted "09:07 on Aug 29" once, and reached for the only key they
+knew. It parses, installs, and passes every check, because nothing about it is invalid; it is just
+not what was meant.
+
+`cronfish new` shows it immediately (the fire-time preview reads 2026, 2027, 2028), but a
+hand-written file gets no such moment — so `cronfish sync` warns on the shape too. A warning, not
+an error: annual jobs are real. It names `--at` because the person who makes this mistake usually
+does not know one-time jobs exist.
+
+| Refused           | Why                                                             |
+| ----------------- | ---------------------------------------------------------------- |
+| `every day`       | interval-from-now or midnight? Say `every 1 days` or `every day at 0:00` |
+| `every morning`   | no defensible hour — name it                                    |
+| `every weekday`   | needs a day-of-week range, which launchd's `StartCalendarInterval` can't express |
 
 `manual` jobs are discovered, validated, and listed, but no plist is installed and no calendar
 fires them. Use it for scheduling candidates — jobs you're staging in `cron/` before flipping on
@@ -256,6 +365,7 @@ as a single job instead of many fast fires.
   "bundle_prefix": "com.example.myapp",
   "bun_path": "/opt/homebrew/bin/bun",
   "ui": { "public_url": "https://mini.tail-xxx.ts.net:4747" },
+  "claude": { "entrypoint_command": "/Users/you/bin/print-system-prompt" },
   "alerts": {
     "on_failure": { "notify": "slack" },
     "default": "slack",
@@ -275,15 +385,55 @@ as a single job instead of many fast fires.
   (`~/.bun`) work out of the box; for asdf/mise/proto, set `bun_path` explicitly.
 - **`ui.public_url`** — base URL used to build links in alert payloads (e.g. `<base>/runs/<id>`).
   Explicit only; no Tailscale auto-detect.
+- **`claude.entrypoint_command`** — a shell command whose stdout (trimmed) is passed to the Claude
+  Code CLI as `--append-system-prompt` when running `.md` jobs. See
+  [Claude entrypoint](#claude-entrypoint--md-jobs) below.
 - **`alerts`** — see [Alerts](#alerts) below.
+- **`store`** — where the run ledger lives. Omit it for the default SQLite file at
+  `.cronfish/db.sqlite`. For Postgres (Bun's built-in `Bun.sql`, no extra dependency):
+
+  ```json
+  { "store": { "type": "postgres", "url_env": "CRONFISH_PG_URL", "schema": "cron" } }
+  ```
+
+  `url_env` names an environment variable holding the connection URL (or pass `url` inline);
+  `schema` defaults to `cron` and is created and migrated on first open. Connection use is kept
+  small on purpose: the daemon, CLI and dashboard each keep one pool of at most 2 connections
+  that close after 20s idle, and each job run opens exactly one connection, holds it for the whole
+  run (so each running job occupies one server connection), and closes it when the run ends.
+  Tests that need Postgres run only when `CRONFISH_TEST_PG_URL` points at a disposable database.
+
+## Claude entrypoint — `.md` jobs
+
+`.md` jobs run `claude -p` with a fresh context. If you want every job to start with a shared system
+prompt — an identity, live system state (date, host, user), or a doctrine index — set a command that
+prints it:
+
+```json
+{ "claude": { "entrypoint_command": "/Users/you/bin/print-system-prompt" } }
+```
+
+Before each `.md` run, cronfish executes that command at the consumer root (with the daemon's
+environment) and passes its trimmed stdout to the CLI as `--append-system-prompt <output>`, injected
+ahead of the job body. Because it is a command rather than a static string, the prelude can be
+computed fresh each run and kept out of the config file.
+
+- **Per-job opt-out:** set `entrypoint: false` in a job's frontmatter to run it with a bare system
+  prompt (useful for a small local model that can't absorb a large prelude). Default is `true`.
+- **Non-blocking by design:** a missing command, a non-zero exit, a >30s timeout, or empty output
+  logs one line and the run proceeds without a prelude — a broken entrypoint never fails the job.
+- **No effect** on `.ts`/`.sh` jobs, or when no `entrypoint_command` is configured.
 
 ## CLI
 
 ```
 cronfish init                       scaffold cron/hello.md + cron/touch.ts + cron/ping.sh + cron/watchdog.sh
+cronfish new <name> --schedule <expr>   create a recurring job — validates, previews fire times, then writes
+cronfish new <name> --at <when>         create a one-time job in cron/one-time/ (fires once, then archives)
+                [--kind md|ts|sh] [--body <text> | --body-file <path>] [--dry-run] [--json]
 cronfish list                       every job + state
-cronfish next [slug] [N]            preview the next N fire times (default 5)
-cronfish sync                       reconcile cron/ ↔ launchd (idempotent)
+cronfish next [slug] [N]            preview the next N fire times (default 5); non-zero if a job can't be scheduled
+cronfish sync                       reconcile cron/ ↔ launchd (idempotent); non-zero if ANY job failed to load
 cronfish enable <slug>              flip enabled, then sync
 cronfish disable <slug>             flip disabled, then sync
 cronfish delete <slug> --yes        bootout + remove plist + job file
@@ -304,9 +454,28 @@ cronfish ui status                  show dashboard daemon state
 cronfish --version
 ```
 
+### Silence means healthy — the load path is loud
+
+A job that cannot be loaded, or whose `schedule:` cannot be parsed, will never fire. cronfish
+refuses to let that look like success:
+
+- **`cronfish sync` exits non-zero** and ends with a summary block naming every job that will not
+  run. Healthy jobs still install — strictness reports, it doesn't abort the reconcile.
+- **Every such job gets a durable sentinel** in `cron/.errors/`, visible via `cronfish errors` and
+  the dashboard. This covers recurring jobs, not just one-shot ones. Sync-class sentinels
+  self-heal: the next clean `cronfish sync` clears any whose error no longer occurs.
+- **The daemon writes one too.** A parked or unloadable job used to produce a single line in the
+  daemon log, which is not a surface anyone reads.
+- **`cronfish next` exits non-zero** if any job's schedule can't be previewed.
+
+Wire `cronfish sync` into CI or a pre-commit hook and a broken schedule fails the build. The
+failure mode this replaces: a job silently marked `BAD`, skipped, and never mentioned again — a
+watchdog reporting nothing because it never ran, indistinguishable from a watchdog reporting
+all-clear.
+
 ## Alerts
 
-Every failed (`fail` / `timeout` / `crashed`) scheduled run pings the configured adapter, and the first `ok` after a failure pings once as `recovered`. Missed schedules are caught by `cronfish watchdog` (scaffolded as `cron/watchdog.sh`, scheduled `every 5 minutes`, disabled by default — flip on after configuring `alerts`).
+Every failed (`fail` / `timeout` / `crashed`) scheduled run pings the configured adapter, and the first scheduled `ok` after a scheduled failure pings once as `recovered`. Manual runs (`cronfish run`) never alert and do not count toward this: a manual `ok` in between does not swallow the recovery. Missed schedules are caught by `cronfish watchdog` (scaffolded as `cron/watchdog.sh`, scheduled `every 5 minutes`, disabled by default — flip on after configuring `alerts`).
 
 Adapters ship with cronfish:
 
@@ -377,7 +546,7 @@ cronfish ui install --host 0.0.0.0
 cron/<slug>.{md,ts,sh}                              # job files (you write these)
 ~/Library/LaunchAgents/<prefix>.<slug>.plist        # launchd registration
 <consumer>/.cronfish/logs/<slug>/<id>.log           # per-run log
-<consumer>/.cronfish/locks/<slug>/runner.pid        # concurrency lock
+<consumer>/.cronfish/locks/<slug>/runner.pid        # concurrency lock (flock, plus the job's process group while it runs)
 <consumer>/.cronfish/db.sqlite                       # run ledger (history, metrics)
 ```
 
@@ -427,8 +596,47 @@ same prune automatically once per day when `retention` is configured.
 
 - `retries:` — on non-zero exit, retry up to N more times with exponential backoff (5s, 15s, 45s,
   capped at 60s). Retry lines append to the same log.
+  Retries follow the exit code only. A run that exits 0 and reports `ok: false` (see
+  [Run results and status](#run-results-and-status)) is recorded as failed but is not retried.
+
+### Runs that outlive a daemon restart
+
+A run is its own process, so restarting the daemon does not stop it: it finishes and records its own
+result. If its ledger row is still `running` after a restart (the runner died, or the machine went
+down), the daemon repairs it on boot. A `running` row is treated as orphaned only when it is older
+than the longest that job can legitimately run: each attempt's `timeout` (default 300s), plus the
+retry waits, plus a 60s grace. Past that the runner has already been killed by its own timeout, so
+a live run is never touched. Orphans are marked `crashed`. If a runner finishes after its row was
+marked, its real result replaces `crashed`; a row that already finished is never rewritten. The
+daemon logs one line with the count when it repairs anything, and nothing otherwise. Rows stranded
+by older versions are repaired by the same routine on the first boot after upgrading.
+
+## Run results and status
+
+A run's recorded status (`ok`, `fail`, `timeout`, `crashed`) is decided in this order: a crash or
+timeout wins; then a non-zero exit code is `fail`; then, for a run that exited 0, the job's own
+result. A job may print one line `__CRONFISH_RESULT_V1__::{"summary":"...","ok":true}` (summary up to
+140 chars; `ok`, `metrics` and `links` are optional). **If the parsed result has `ok: false`, the run
+is recorded as `fail` even though it exited 0**, with the result's `summary` as the reason (it is
+also written to the run log, so it appears in the alert's log tail). Alerts, recovery notices and
+`cronfish history` all treat it like any other failure.
+
+A result with no `ok` field, a missing or malformed result line, or `ok: true` leaves the run as the
+exit code decided. Report `ok: true` (or omit `ok`) when a run had nothing to do.
+
+> **Behavior change:** previously, `ok: false` on a clean exit was stored only in the result columns
+> and the run still counted as `ok`, so no failure alert fired. A job that prints `ok: false` on
+> purpose will now alert. There is no setting to turn this off: have the job report `ok: true` (or
+> leave `ok` out) when the outcome is not a failure. The process exit code is still the job's own
+> (0), so `cronfish run` exits 0 for such a run, and a job that reports `ok: false` on every run
+> stops advancing its "last ok" time, so the missed-run watchdog can also fire for it.
+
 - `concurrency: skip` — if a prior run is still in flight, exit 0 immediately.
 - `concurrency: queue` — poll every 2s for the lock, up to the job's `timeout`.
+
+A run is still in flight while its job's process group is alive, even if its runner was
+killed (for example by a daemon restart). The lock file records the group, so a later
+`skip` start skips and a `queue` start waits until the job exits.
 
 ## Security
 
@@ -525,7 +733,7 @@ read, search, and draft but never edit files or shell out:
 
 ```
 ---
-schedule: every morning at 8
+schedule: every day at 8:00
 read_only: true
 ---
 ```

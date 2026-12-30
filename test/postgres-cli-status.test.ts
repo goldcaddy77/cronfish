@@ -1,26 +1,17 @@
-// Regression: the CLI's read paths must dispatch on the CONFIGURED backend, not
-// on whether a local SQLite file happens to exist (CAD-1104).
+// The CLI must dispatch on the CONFIGURED store backend, not on whether a local
+// SQLite file happens to exist. `status`, `list` and `prune` used to check for
+// `.cronfish/db.sqlite` first, so on a Postgres consumer they always reported
+// an empty store: a live daemon read as "not running (no heartbeat)" and ledger
+// retention was never enforced.
 //
-// `cronfish status` reported "daemon: not running (no heartbeat)" for 20 days
-// against a daemon ticking at 1 Hz, because three read paths in cli.ts gated on
-// `existsSync(.cronfish/db.sqlite)` before dispatching. On a Postgres consumer
-// that file never exists, so the guard was not flaky — it was permanently wrong
-// and silent. `cronfish sync` then refused to fall back to per-job plists on the
-// same false signal, which is a behavioural consequence, not a cosmetic one.
-//
-// These tests drive the real CLI as a subprocess against a Postgres store with
-// NO sqlite file on disk, and assert both directions: a fresh heartbeat reads
-// LIVE, and a genuinely absent one still reads "not running". A status check
-// that cannot say "alive" when things are fine can never be trusted to say
-// "dead" when they are not.
-//
-// Gated on a reachable Postgres, like postgres-store.test.ts — skipped as an
-// empty describe when none is available, so the suite stays green without it.
+// Drives the real CLI as a subprocess on a Postgres consumer with no SQLite
+// file. Gated on a test Postgres (resolvePgUrl), like the store tests.
 
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolvePgUrl } from "./support/store-harness.ts";
 
 const CLI = new URL("../src/cli.ts", import.meta.url).pathname;
 
@@ -33,25 +24,7 @@ function newBunSql(url: string): BunSqlLike {
   return new SQL(url);
 }
 
-async function reachablePgUrl(): Promise<string | null> {
-  const explicit = process.env.CRONFISH_TEST_PG_URL;
-  const candidates = explicit
-    ? [explicit]
-    : ["postgres://localhost:5432/postgres", "postgres://localhost:5432/agent"];
-  for (const url of candidates) {
-    try {
-      const sql = newBunSql(url);
-      await sql.unsafe("SELECT 1");
-      await sql.end();
-      return url;
-    } catch {
-      /* next */
-    }
-  }
-  return null;
-}
-
-const PG_URL = await reachablePgUrl();
+const PG_URL = await resolvePgUrl();
 
 if (!PG_URL) {
   describe.skip("postgres cli status [no postgres]", () => {
@@ -68,8 +41,7 @@ if (!PG_URL) {
     }
 
     // A consumer root configured for Postgres and deliberately WITHOUT a
-    // .cronfish/db.sqlite — exactly the Mac Mini's shape after its 2026-07-20
-    // cutover, and the shape the old guard could not see.
+    // .cronfish/db.sqlite, the shape the old guard could not see.
     function setup(schema: string): { root: string; base: string } {
       const base = mkdtempSync(join(tmpdir(), "cronfish-pgcli-"));
       const root = join(base, "consumer");
@@ -193,6 +165,44 @@ if (!PG_URL) {
         expect(out).toContain("daemon: STALE");
         expect(out).toContain("pid=515151");
       } finally {
+        rmSync(base, { recursive: true, force: true });
+        await dropSchema(schema);
+      }
+    });
+
+    test("prune enforces retention on the postgres ledger", async () => {
+      const schema = ephemeral();
+      const { root, base } = setup(schema);
+      const sql = newBunSql(url);
+      try {
+        const { PostgresStore } = await import("../src/store/index.ts");
+        const store = await PostgresStore.open({ url, schema });
+        await store.close();
+        const now = new Date().toISOString();
+        const old = new Date(Date.now() - 90 * 86_400_000).toISOString();
+        const job = await sql.unsafe(
+          `INSERT INTO "${schema}".cron_jobs (slug, kind, schedule, enabled, last_synced_at, state)
+           VALUES ('demo', 'ts', 'manual', 1, $1, 'active') RETURNING id`,
+          [now],
+        );
+        for (const at of [old, now]) {
+          await sql.unsafe(
+            `INSERT INTO "${schema}".cron_invocations (job_id, started_at, status, trigger, log_path)
+             VALUES ($1, $2, 'ok', 'schedule', '/tmp/x.log')`,
+            [job[0]!.id, at],
+          );
+        }
+
+        const { code, out } = runCli(root, ["prune", "--max-age-days", "30"]);
+        expect(code).toBe(0);
+        expect(out).toContain("pruned ledger rows: 1 invocation(s)");
+        const left = await sql.unsafe(
+          `SELECT COUNT(*) AS n FROM "${schema}".cron_invocations`,
+        );
+        expect(Number(left[0]!.n)).toBe(1);
+        expect(existsSync(join(root, ".cronfish", "db.sqlite"))).toBe(false);
+      } finally {
+        await sql.end();
         rmSync(base, { recursive: true, force: true });
         await dropSchema(schema);
       }

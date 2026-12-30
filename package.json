@@ -1,10 +1,16 @@
 {
   "name": "cronfish",
-  "version": "0.19.0",
+  "version": "0.24.0",
   "description": "A file-based job scheduler for macOS. Drop a script in a folder; launchd runs it on a schedule.",
   "type": "module",
   "bin": {
     "cronfish": "./src/cli.ts"
+  },
+  "exports": {
+    "./authoring": "./src/authoring.ts",
+    "./schedule": "./src/schedule.ts",
+    "./jobs": "./src/jobs.ts",
+    "./src/*": "./src/*"
   },
   "engines": {
     "bun": ">=1.0"
@@ -43,5 +49,13 @@
   "author": "Dan Caddigan",
   "dependencies": {
     "croner": "^10.0.1"
+  },
+  "peerDependencies": {
+    "@goldcaddy77/broker": ">=0.0.0-0"
+  },
+  "peerDependenciesMeta": {
+    "@goldcaddy77/broker": {
+      "optional": true
+    }
   }
 }

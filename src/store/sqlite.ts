@@ -36,6 +36,7 @@ import type {
   RunHistoryRow,
   RunRequestRow,
   RunRequestStatusRow,
+  RunningInvocationRow,
 } from "./interface.ts";
 import { RUN_REQUEST_EXPIRY_MS } from "./interface.ts";
 import * as Q from "./sqlite-queries.ts";
@@ -48,6 +49,10 @@ function scheduleAsText(schedule: JobMeta["schedule"]): string {
   if (schedule === undefined) return "manual";
   return String(schedule);
 }
+
+// Invocation rows deleted per statement. Bounded so one batch stays well
+// under a 1s daemon tick (tens of milliseconds on a WAL file database).
+const PRUNE_BATCH_ROWS = 5_000;
 
 export class SqliteStore implements CronStore {
   #db: Database;
@@ -235,6 +240,24 @@ export class SqliteStore implements CronStore {
     });
   }
 
+  // See CronStore.reconcileRunningInvocations.
+  async reconcileRunningInvocations(
+    isOrphan: (row: RunningInvocationRow) => boolean,
+  ): Promise<number> {
+    const rows = this.#db
+      .query(Q.SQLITE_LIST_RUNNING)
+      .all() as RunningInvocationRow[];
+    const stmt = this.#db.prepare(Q.SQLITE_RECONCILE_RUNNING);
+    const now = nowIso();
+    let flipped = 0;
+    for (const row of rows) {
+      if (isOrphan(row)) {
+        flipped += stmt.run({ $id: row.id, $now: now }).changes;
+      }
+    }
+    return flipped;
+  }
+
   async setInvocationAlert(
     invocationId: number,
     status: AlertLedgerStatus,
@@ -268,8 +291,10 @@ export class SqliteStore implements CronStore {
     return row?.started_at ?? null;
   }
 
-  // Most recent finished invocation for a job (excluding the given id).
-  // Used by the runner to decide whether the current ok run is a recovery.
+  // Most recent finished SCHEDULED invocation for a job (excluding the given
+  // id). Used by the runner to decide whether the current ok run is a
+  // recovery. Manual runs never alert, so they must not count as "previous"
+  // either (POS-555).
   async getPreviousFinishedStatus(
     jobId: number,
     excludingId: number,
@@ -483,7 +508,7 @@ export class SqliteStore implements CronStore {
     return this.#db.query(Q.SQLITE_LAST_RESULTS).all() as LastResultRow[];
   }
 
-  // --- Ledger prune (multi-DELETE transaction is a private impl detail) ---
+  // --- Ledger prune (bounded batches are a private impl detail) ---
 
   async pruneLedger(opts: LedgerPruneOptions): Promise<LedgerPruneReport> {
     const nowMs = opts.nowMs ?? Date.now();
@@ -523,6 +548,24 @@ export class SqliteStore implements CronStore {
           continue;
         }
 
+        targets.push({ p, pInv: { ...p, $running_cutoff: runningCutoff } });
+      }
+    };
+
+    // Write path: per job, one short transaction for the small tables, then
+    // the invocation rows in bounded batches, each its own transaction, with
+    // an event-loop yield between them (POS-1114). Every step is idempotent,
+    // so a prune cut short (crash, shutdown) just resumes on the next run.
+    const targets: {
+      p: Record<string, unknown>;
+      pInv: Record<string, unknown>;
+    }[] = [];
+    work();
+    if (opts.dryRun) return report;
+    const yieldLoop = () => new Promise((r) => setImmediate(r));
+    for (const { p, pInv } of targets) {
+      if (opts.signal?.aborted) break;
+      this.#db.transaction(() => {
         report.missedAlerts += this.#db
           .prepare(Q.SQLITE_PRUNE_DELETE_MISSED)
           .run(p).changes;
@@ -531,16 +574,20 @@ export class SqliteStore implements CronStore {
           .run(p).changes;
         // A surviving run request may still reference a doomed invocation
         // (foreign_keys=ON would abort the delete) — sever the link first.
-        const pInv = { ...p, $running_cutoff: runningCutoff };
         this.#db.prepare(Q.SQLITE_PRUNE_NULL_RUN_REQUEST_REFS).run(pInv);
-        report.invocations += this.#db
-          .prepare(Q.SQLITE_PRUNE_DELETE_INVOCATIONS)
-          .run(pInv).changes;
+      })();
+      const batch = { ...pInv, $limit: PRUNE_BATCH_ROWS };
+      for (;;) {
+        const n = this.#db
+          .prepare(Q.SQLITE_PRUNE_DELETE_INVOCATIONS_BATCH)
+          .run(batch).changes;
+        report.invocations += n;
+        // Yield after EVERY statement, so many small jobs back to back can't
+        // hold the loop either.
+        await yieldLoop();
+        if (n < PRUNE_BATCH_ROWS || opts.signal?.aborted) break;
       }
-    };
-
-    if (opts.dryRun) work();
-    else this.#db.transaction(work)();
+    }
     return report;
   }
 }

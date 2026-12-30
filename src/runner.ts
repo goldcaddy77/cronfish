@@ -6,7 +6,9 @@
 // WorkingDirectory), so no shell pre-step is needed.
 //
 // Per-run log: <consumer>/.cronfish/logs/<slug>/<invocation-id>.log
-// Concurrency lock: <consumer>/.cronfish/locks/<slug>/runner.pid (atomic O_EXCL).
+// Concurrency lock: <consumer>/.cronfish/locks/<slug>/runner.pid (flock(2),
+// plus the job's process group while it runs, so a killed runner's job still
+// holds it).
 // Ledger DB: <consumer>/.cronfish/db.sqlite (failure-safe — DB errors warn
 // once and never block the run).
 
@@ -14,13 +16,16 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
+  fstatSync,
+  ftruncateSync,
   openSync,
   readFileSync,
-  rmSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import {
+  RUNNER_POOL,
   tryOpenStore as tryOpenStoreImpl,
   type AlertLedgerStatus,
   type CronStore,
@@ -29,7 +34,7 @@ import {
   type InvocationTrigger,
 } from "./store/index.ts";
 import { loadJob, slugFromPath, type JobMeta } from "./jobs.ts";
-import { resolveModel, claudeEnvFor } from "./models.ts";
+import { resolveModel, claudeEnvFor, mergeChildEnv } from "./models.ts";
 import {
   DEFAULT_GRACE_SECONDS,
   archiveOneTime,
@@ -41,7 +46,7 @@ import {
   writeSentinel,
   type FlockHandle,
 } from "./oneTime.ts";
-import { loadBundlePrefix } from "./config.ts";
+import { loadBundlePrefix, loadClaudeConfig } from "./config.ts";
 import { platform } from "./platform/index.ts";
 import { setFrontmatterKey, setShellFrontmatterKey } from "./frontmatter.ts";
 import { parseLastResult } from "./result.ts";
@@ -51,12 +56,33 @@ import {
   type DispatchOutcome,
 } from "./alerts/dispatch.ts";
 
-const DEFAULT_TIMEOUT_S = 300;
+export const DEFAULT_TIMEOUT_S = 300;
+
+// Seconds the runner waits before retry `attempt` (1-based).
+function retryDelayS(attempt: number): number {
+  return Math.min(5 * Math.pow(3, attempt - 1), 60);
+}
+
+// Slack on top of the computed ceiling: process-group kill, log flush, ledger
+// write.
+const RUN_CEILING_GRACE_MS = 60_000;
+
+// The longest a single invocation can legitimately stay 'running': every
+// attempt may use its full timeout (the runner kills the process group at
+// timeoutS), plus the waits between retries, plus a grace. A 'running' row
+// older than this cannot belong to a live runner. The daemon's boot reconcile
+// uses it as its orphan test.
+export function maxRunMs(timeoutS: number | null, retries: number): number {
+  const t = timeoutS ?? DEFAULT_TIMEOUT_S;
+  let s = (retries + 1) * t;
+  for (let a = 1; a <= retries; a++) s += retryDelayS(a);
+  return s * 1000 + RUN_CEILING_GRACE_MS;
+}
 
 const MD_RESULT_FOOTER = `---
 When finished, print exactly one line, then nothing after it:
 __CRONFISH_RESULT_V1__::{"summary":"...","ok":true|false,"metrics":{...}}
-Set ok to false if the work did not complete (errors, blocked, skipped). Summary ≤140 chars. No markdown, no code fences.`;
+Set ok to false only if the work failed or could not complete (errors, blocked): cronfish records the run as failed. If there was nothing to do, set ok to true. Summary ≤140 chars. No markdown, no code fences.`;
 const LOCK_POLL_MS = 2_000;
 const KILL_GRACE_MS = 5_000;
 
@@ -92,44 +118,128 @@ function warn(msg: string): void {
   console.error(`[runner] WARN: ${msg}`);
 }
 
-// --- Concurrency lock (atomic create-or-fail) ---
+// --- Concurrency lock (flock) ---
+//
+// One lock file per job, held with flock(2) for the life of the run. The
+// kernel releases a flock when its holder exits, however it exits (SIGKILL
+// and crashes included), so there is never a stale lock to detect or take
+// over. That removes the races a pid-file lock has: two runners both taking
+// over the same stale lock, or a rival reading a lock before its pid is
+// written. The file is never removed (removing a flocked file lets a later
+// runner lock a fresh inode while another still holds the old one).
+//
+// Compatibility with runners from before the flock (an O_EXCL pid file at the
+// same path): a flock holder writes "<pid>\n<FLOCK_MARK>\n", whose leading
+// digits an older runner reads as a live pid and so skips; and a file holding
+// a bare pid was written by an older runner, which holds no flock, so a live
+// bare pid also counts as held. Only a run that straddles an upgrade ever
+// meets the other kind, and between the two kinds the guarantee is the older
+// runner's own: its create-then-write pid file has brief windows (a file seen
+// before its pid is written) in which two pid-file runners can both proceed,
+// and those same windows exist between a pid-file runner and a flock runner.
+
+// A runner killed by a daemon restart frees its flock, but its job runs
+// detached (its own process group) and lives on. So while a job process is
+// alive the lock record also names its group ("child <pgid>"), and the lock
+// counts as held while that group is alive, even with the flock free.
+
+const FLOCK_MARK = "flock";
+const CHILD_MARK = "child";
+
+function lockRecord(childPgid: number | null): string {
+  const base = `${process.pid}\n${FLOCK_MARK}\n`;
+  return childPgid === null ? base : `${base}${CHILD_MARK} ${childPgid}\n`;
+}
 
 function lockPath(slug: string): string {
   return join(locksJobDir(slug), "runner.pid");
 }
 
-function tryAcquireLock(slug: string): boolean {
-  const path = lockPath(slug);
+// The concurrency lock this process holds, or null. Set in the same
+// synchronous step that takes it, so a signal handler (which only runs
+// between event-loop turns) always sees it in step with the kernel.
+let heldLock: FlockHandle | null = null;
+
+// The pgid of the job process this runner has spawned and not yet reaped, or
+// null. Set in the same synchronous step as the spawn, like heldLock.
+let liveChildPgid: number | null = null;
+
+// The live process group a lock record names as a running job, or null.
+// EPERM reads as dead: jobs run as this user, so it means a reused pgid.
+export function childGroupHolder(content: string): number | null {
+  const m = /^child (\d+)$/m.exec(content);
+  if (!m) return null;
+  const pgid = parseInt(m[1]!, 10);
+  if (pgid <= 0) return null;
   try {
-    const fd = openSync(path, "wx");
-    writeSync(fd, String(process.pid));
-    closeSync(fd);
-    return true;
+    process.kill(-pgid, 0);
+    return pgid;
   } catch {
-    if (!existsSync(path)) return false;
-    const pid = parseInt(readFileSync(path, "utf-8").trim(), 10);
-    if (Number.isNaN(pid)) {
-      safeRm(path);
-      return tryAcquireLock(slug);
-    }
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch {
-      safeRm(path);
-      return tryAcquireLock(slug);
-    }
+    return null;
   }
 }
 
-function releaseLock(slug: string): void {
-  safeRm(lockPath(slug));
+// Update the child record in the held lock file. No-op without a held lock.
+function recordChildGroup(pgid: number | null): void {
+  if (heldLock === null) return;
+  try {
+    ftruncateSync(heldLock.fd, 0);
+    writeSync(heldLock.fd, lockRecord(pgid), 0);
+  } catch (e) {
+    warn(`could not record job process group in lock: ${(e as Error).message}`);
+  }
 }
 
-function safeRm(path: string): void {
+// The live pid an older, pid-file runner holds this lock under, or null.
+function pidFileHolder(content: string): number | null {
+  if (!/^\d+$/.test(content.trim())) return null;
+  const pid = parseInt(content.trim(), 10);
+  if (pid <= 0 || pid === process.pid) return null;
   try {
-    rmSync(path);
+    process.kill(pid, 0);
+    return pid;
+  } catch {
+    return null;
+  }
+}
+
+// Take the lock on `path` (created if missing). Returns the handle, or null
+// when another runner holds it. A lock file this process cannot open throws
+// rather than reading as "held": a skip-mode job would otherwise skip forever
+// with only a misleading "already running" line.
+export function tryAcquireJobLock(path: string): FlockHandle | null {
+  writeFileSync(path, "", { flag: "a" });
+  closeSync(openSync(path, "r+"));
+  const h = tryFlockExclusive(path);
+  if (!h) return null;
+  let content = "";
+  try {
+    content = readFileSync(path, "utf-8");
   } catch {}
+  if (pidFileHolder(content) !== null || childGroupHolder(content) !== null) {
+    releaseFlock(h);
+    return null;
+  }
+  try {
+    ftruncateSync(h.fd, 0);
+    writeSync(h.fd, lockRecord(null), 0);
+  } catch {
+    // The pid is for humans and older runners; the flock is the lock.
+  }
+  return h;
+}
+
+function tryAcquireLock(slug: string): boolean {
+  const h = tryAcquireJobLock(lockPath(slug));
+  if (!h) return false;
+  heldLock = h;
+  return true;
+}
+
+function releaseLock(): void {
+  if (heldLock === null) return;
+  releaseFlock(heldLock);
+  heldLock = null;
 }
 
 async function waitForLock(
@@ -172,12 +282,14 @@ async function runSpawn(
     stdout: fd,
     stderr: fd,
     stdin: spec.stdin ?? "ignore",
-    env: spec.env
-      ? { ...(process.env as Record<string, string>), ...spec.env }
-      : undefined,
+    // A spec env is the child's whole env (claude children get theirs from
+    // mergeChildEnv, which already holds the host env minus hidden keys).
+    env: spec.env,
     // @ts-expect-error — Bun supports detached on spawn options
     detached: true,
   });
+  liveChildPgid = proc.pid;
+  recordChildGroup(proc.pid);
   if (spec.stdin === "pipe" && spec.stdinPayload && proc.stdin) {
     const writer = proc.stdin as unknown as {
       write: (s: string) => void;
@@ -199,6 +311,8 @@ async function runSpawn(
 
   const code = await proc.exited;
   clearTimeout(timer);
+  liveChildPgid = null;
+  recordChildGroup(null);
   return { code: timedOut ? 124 : code, timedOut };
 }
 
@@ -297,6 +411,7 @@ export function buildClaudeArgs(
   job: Pick<JobMeta, "allowed_tools" | "max_cost" | "read_only">,
   modelId: string,
   prompt: string,
+  appendSystemPrompt?: string,
 ): string[] {
   const cmd = [claudeBin];
   if (job.allowed_tools) {
@@ -315,8 +430,57 @@ export function buildClaudeArgs(
     // CLI stops making API calls once the budget is hit (works with -p/--print).
     cmd.push("--max-budget-usd", String(job.max_cost));
   }
+  if (appendSystemPrompt) {
+    // Consumer-supplied system-prompt prelude (see .cronfish.json claude.
+    // entrypoint_command). Injected before -p so it prepends the job body.
+    cmd.push("--append-system-prompt", appendSystemPrompt);
+  }
   cmd.push("--model", modelId, "-p", prompt);
   return cmd;
+}
+
+// Resolve the optional consumer-supplied `--append-system-prompt` value for a
+// `.md` job by running `.cronfish.json#claude.entrypoint_command` at the
+// consumer root and returning its trimmed stdout. Opt out per-job with
+// `entrypoint: false`. Non-blocking by design: an absent command, a non-zero
+// exit, a timeout, or empty output logs a line and yields undefined, so a
+// broken entrypoint degrades the run to "no prelude" rather than failing it.
+const ENTRYPOINT_TIMEOUT_MS = 30_000;
+export function resolveEntrypoint(
+  job: JobMeta,
+  fd: number,
+): string | undefined {
+  if (job.entrypoint === false) return undefined;
+  const cfg = loadClaudeConfig(consumerRoot());
+  if (!cfg?.entrypoint_command) return undefined;
+  try {
+    const proc = Bun.spawnSync(["/bin/sh", "-c", cfg.entrypoint_command], {
+      cwd: consumerRoot(),
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: ENTRYPOINT_TIMEOUT_MS,
+    });
+    if (proc.exitCode !== 0) {
+      appendLog(
+        fd,
+        `[runner] claude.entrypoint_command exited ${proc.exitCode} — running without --append-system-prompt`,
+      );
+      return undefined;
+    }
+    const out = new TextDecoder().decode(proc.stdout).trim();
+    if (!out) return undefined;
+    appendLog(
+      fd,
+      `[runner] entrypoint: --append-system-prompt (${out.length} chars from claude.entrypoint_command)`,
+    );
+    return out;
+  } catch (e) {
+    appendLog(
+      fd,
+      `[runner] claude.entrypoint_command failed: ${e instanceof Error ? e.message : String(e)} — running without --append-system-prompt`,
+    );
+    return undefined;
+  }
 }
 
 async function execMarkdown(
@@ -360,15 +524,31 @@ async function execMarkdown(
   if (job.read_only) {
     appendLog(fd, `[runner] read-only: deny [${READ_ONLY_DENY.join(", ")}]`);
   }
-  const cmd = buildClaudeArgs(CLAUDE_BIN, job, model.id, prompt);
-  const env = claudeEnvFor(model);
-  if (env) {
+  const appendSystemPrompt = resolveEntrypoint(job, fd);
+  const cmd = buildClaudeArgs(
+    CLAUDE_BIN,
+    job,
+    model.id,
+    prompt,
+    appendSystemPrompt,
+  );
+  const spawnEnv = await claudeEnvFor(model, { label: `cronfish:${job.slug}` });
+  if (spawnEnv) {
     appendLog(
       fd,
-      `[runner] ${model.provider} base_url=${env.ANTHROPIC_BASE_URL} model=${model.id}`,
+      `[runner] ${model.provider} base_url=${spawnEnv.env.ANTHROPIC_BASE_URL} model=${model.id}`,
     );
+    if (spawnEnv.trace) appendLog(fd, `[runner] route: ${spawnEnv.trace}`);
   }
-  return runSpawn({ cmd, cwd: consumerRoot(), env }, fd, timeoutS);
+  return runSpawn(
+    {
+      cmd,
+      cwd: consumerRoot(),
+      env: spawnEnv ? mergeChildEnv(process.env, spawnEnv) : undefined,
+    },
+    fd,
+    timeoutS,
+  );
 }
 
 async function execTypescript(
@@ -419,7 +599,8 @@ async function execOnce(
 // --- Ledger helpers (failure-safe) ---
 
 async function tryOpenStore(): Promise<CronStore | null> {
-  const store = await tryOpenStoreImpl(consumerRoot());
+  // One connection for the whole run (RUNNER_POOL), closed in main's finally.
+  const store = await tryOpenStoreImpl(consumerRoot(), { pool: RUNNER_POOL });
   if (!store) warn(`open ledger DB failed`);
   return store;
 }
@@ -486,7 +667,13 @@ async function tryFinishInvocation(
 ): Promise<void> {
   if (!store || invocationId === null) return;
   try {
-    await store.finishInvocation(invocationId, status, exitCode, result, attempt);
+    await store.finishInvocation(
+      invocationId,
+      status,
+      exitCode,
+      result,
+      attempt,
+    );
   } catch (e) {
     warn(`finishInvocation failed: ${(e as Error).message}`);
   }
@@ -540,9 +727,10 @@ const FAILURE_STATUSES = new Set<InvocationStatus>([
 async function tryParseResult(
   logPath: string,
   exitCode: number,
+  fromOffset = 0,
 ): Promise<InvocationResultRow> {
   try {
-    const { result, truncated } = await parseLastResult(logPath);
+    const { result, truncated } = await parseLastResult(logPath, fromOffset);
     if (!result) return { summary: null, ok: null, json: null, truncated };
     const ok = result.ok ?? exitCode === 0;
     return {
@@ -555,6 +743,21 @@ async function tryParseResult(
     warn(`parseLastResult failed: ${(e as Error).message}`);
     return { summary: null, ok: null, json: null, truncated: false };
   }
+}
+
+// A run's recorded status. The exit code decides first (crash, timeout, non-zero
+// exit). A clean exit is then overruled by the job's own parsed result: an
+// explicit `ok: false` is a failure. A missing `ok`, or no parsed result at all,
+// leaves the exit-code verdict untouched.
+export function resolveStatus(
+  crashed: boolean,
+  run: SpawnResult,
+  result: InvocationResultRow,
+): InvocationStatus {
+  if (crashed) return "crashed";
+  if (run.timedOut) return "timeout";
+  if (run.code !== 0) return "fail";
+  return result.ok === false ? "fail" : "ok";
 }
 
 // --- One-shot completion ---
@@ -607,7 +810,10 @@ function completeOneTime(job: JobMeta, fd: number): void {
   try {
     stampExecutedAt(job, iso);
   } catch (e) {
-    appendLog(fd, `[runner] one-time: stampExecutedAt failed: ${(e as Error).message}`);
+    appendLog(
+      fd,
+      `[runner] one-time: stampExecutedAt failed: ${(e as Error).message}`,
+    );
     try {
       writeSentinel(
         join(consumerRoot(), "cron"),
@@ -665,6 +871,26 @@ async function main(): Promise<void> {
   // unsleep / crash recovery can't double-fire the job. Lock is held for
   // the lifetime of this process; release is implicit on exit.
   let oneTimeLock: FlockHandle | null = null;
+
+  // Install signal handlers BEFORE any lock is taken, so a SIGTERM anywhere in
+  // the setup between taking a lock and registering the full `cleanup`
+  // handler (lock wait, DB open, log open) releases locks explicitly and exits
+  // 143/130. Both locks are flocks, which the kernel also frees on any exit,
+  // so this is belt and braces rather than the only release path. The handler
+  // only releases what this process actually holds (heldLock, oneTimeLock),
+  // so a SIGTERM while still queued leaves the holder's lock alone.
+  // Superseded by `cleanup` once the invocation state exists.
+  let releasing = false;
+  const earlyCleanup = (sig: NodeJS.Signals): void => {
+    if (releasing) return;
+    releasing = true;
+    releaseLock();
+    if (oneTimeLock) releaseFlock(oneTimeLock);
+    process.exit(sig === "SIGTERM" ? 143 : 130);
+  };
+  process.on("SIGTERM", earlyCleanup);
+  process.on("SIGINT", earlyCleanup);
+
   if (job.oneTime) {
     if (job.executedAt) {
       console.log(
@@ -672,6 +898,8 @@ async function main(): Promise<void> {
       );
       process.exit(0);
     }
+    // An unopenable job file must fail loudly, not read as "held elsewhere".
+    closeSync(openSync(abs, "r+"));
     oneTimeLock = tryFlockExclusive(abs);
     if (!oneTimeLock) {
       console.log(
@@ -734,23 +962,6 @@ async function main(): Promise<void> {
     }
   }
 
-  // Install lock-release signal handlers the instant a lock exists. There is
-  // real setup below (DB init, log open) before the full `cleanup` handler is
-  // registered, and a SIGTERM in that window would otherwise kill the process
-  // by default disposition — no handler runs, and the concurrency lockfile is
-  // orphaned (unlike the flock, it is not reclaimed by the OS on exit). This
-  // minimal handler is superseded by `cleanup` once the invocation state exists.
-  let releasing = false;
-  const earlyCleanup = (sig: NodeJS.Signals): void => {
-    if (releasing) return;
-    releasing = true;
-    if (job.concurrency) releaseLock(job.slug);
-    if (oneTimeLock) releaseFlock(oneTimeLock);
-    process.exit(sig === "SIGTERM" ? 143 : 130);
-  };
-  process.on("SIGTERM", earlyCleanup);
-  process.on("SIGINT", earlyCleanup);
-
   const store = await tryOpenStore();
 
   // Open the log file BEFORE we know the invocation id (we need a real
@@ -800,24 +1011,26 @@ async function main(): Promise<void> {
     //
     // DIALECT CAVEAT (Postgres, CAD-790): with an async PostgresStore this
     // crash-status write is a network round-trip that will NOT complete before
-    // process.exit — the invocation row stays 'running'. There is currently NO
-    // repair path that reconciles an orphaned 'running' row to 'crashed' on
-    // restart: repairLostOnce (daemon.ts) only re-schedules lost one-time JOBS,
-    // and the watchdog only detects MISSED runs — neither touches a stuck
-    // 'running' invocation. prune.ts protects fresh 'running' rows and
-    // eventually DELETES stale ones (RUNNING_PROTECT_MS) but never re-statuses
-    // them. So under Postgres a SIGTERM'd run leaves a permanent 'running' row
-    // until it ages out of retention. Scope-3 cutover (CAD-790) must add a
-    // startup reconcile that flips daemon-supervised orphaned 'running' rows to
-    // 'crashed', OR make this handler await the write (SIGTERM has a grace
-    // period). Sync bun:sqlite is unaffected — the write lands before exit.
+    // process.exit — the invocation row stays 'running'. The repair is the
+    // daemon's reconcileOrphanedRuns (daemon.ts): at boot and daily it marks a
+    // 'running' row 'crashed' once it is older than maxRunMs. Sync bun:sqlite is
+    // unaffected — the write lands before exit.
     void tryFinishInvocation(
       store,
       invocationId,
       "crashed",
       sig === "SIGTERM" ? 143 : 130,
     );
-    if (job.concurrency) releaseLock(job.slug);
+    if (liveChildPgid !== null) {
+      appendLog(
+        fd,
+        `\n[runner] ${sig}: job process group ${liveChildPgid} left running` +
+          (heldLock !== null
+            ? "; concurrency lock stays held until it exits"
+            : ""),
+      );
+    }
+    releaseLock();
     if (oneTimeLock) releaseFlock(oneTimeLock);
     process.exit(sig === "SIGTERM" ? 143 : 130);
   };
@@ -830,10 +1043,11 @@ async function main(): Promise<void> {
   // 1-based count of attempts actually made — recorded on the invocation row
   // at finish so `cron history` shows real retry data, not a constant 1.
   let attemptsUsed = 1;
+  let attemptStartOffset = 0;
   try {
     for (let attempt = 0; attempt <= retries; attempt++) {
       if (attempt > 0) {
-        const delay = Math.min(5 * Math.pow(3, attempt - 1), 60);
+        const delay = retryDelayS(attempt);
         appendLog(
           fd,
           `\n[runner] retry ${attempt}/${retries} — waiting ${delay}s`,
@@ -841,6 +1055,8 @@ async function main(): Promise<void> {
         await Bun.sleep(delay * 1000);
       }
       attemptsUsed = attempt + 1;
+      // Only the final attempt's output may decide the run's result.
+      attemptStartOffset = fstatSync(fd).size;
       lastResult = await execOnce(job, fd, timeoutS);
       if (lastResult.code === 0) break;
     }
@@ -853,6 +1069,20 @@ async function main(): Promise<void> {
   } finally {
     const dur = ((Date.now() - start) / 1000).toFixed(1);
     appendLog(fd, `\n[runner] exit=${lastResult.code} duration=${dur}s`);
+    // The job's own verdict. Read before the log fd closes so a reported
+    // failure can be written to the log tail the alert payload carries.
+    const resultRow = await tryParseResult(
+      logFile,
+      lastResult.code,
+      attemptStartOffset,
+    );
+    const status = resolveStatus(crashed, lastResult, resultRow);
+    if (status === "fail" && lastResult.code === 0) {
+      appendLog(
+        fd,
+        `[runner] job reported ok=false: ${JSON.stringify(resultRow.summary ?? "(no summary)")}; recording the run as failed`,
+      );
+    }
     // One-time completion: write executed_at + archive BEFORE we close the
     // log fd, so the archive line lands in the log. Then release flock.
     if (job.oneTime) {
@@ -860,15 +1090,7 @@ async function main(): Promise<void> {
       if (oneTimeLock) releaseFlock(oneTimeLock);
     }
     closeSync(fd);
-    if (job.concurrency) releaseLock(job.slug);
-    const status: InvocationStatus = crashed
-      ? "crashed"
-      : lastResult.timedOut
-        ? "timeout"
-        : lastResult.code === 0
-          ? "ok"
-          : "fail";
-    const resultRow = await tryParseResult(logFile, lastResult.code);
+    releaseLock();
     await tryFinishInvocation(
       store,
       invocationId,
@@ -925,11 +1147,8 @@ async function maybeFireAlert(input: AlertFireInput): Promise<void> {
   const isRecovery =
     input.status === "ok" &&
     FAILURE_STATUSES.has(
-      (await tryPrevStatus(
-        input.store,
-        input.job.slug,
-        input.invocationId,
-      )) ?? ("ok" as InvocationStatus),
+      (await tryPrevStatus(input.store, input.job.slug, input.invocationId)) ??
+        ("ok" as InvocationStatus),
     );
   if (!isFailure && !isRecovery) return;
   try {
