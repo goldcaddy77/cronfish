@@ -1,3 +1,10 @@
+## [0.24.1](https://github.com/goldcaddy77/cronfish/compare/v0.24.0...v0.24.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **cli:** read daemon status from the configured store, not a local SQLite file ([#27](https://github.com/goldcaddy77/cronfish/issues/27)) ([fd56302](https://github.com/goldcaddy77/cronfish/commit/fd5630233ef043cfa9f5bf094a775b1f7b12f0b6))
+
 # [0.24.0](https://github.com/goldcaddy77/cronfish/compare/v0.23.0...v0.24.0) (2026-12-22)
 
 
