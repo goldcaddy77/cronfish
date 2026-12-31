@@ -1,3 +1,10 @@
+## [0.24.3](https://github.com/goldcaddy77/cronfish/compare/v0.24.2...v0.24.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **runner:** a job left running by a stopped runner stays under the sweep (POS-3306) ([#49](https://github.com/goldcaddy77/cronfish/issues/49)) ([0ad6663](https://github.com/goldcaddy77/cronfish/commit/0ad6663548eb418c843cfbd3ac8cbdaaaee22436))
+
 ## [0.24.2](https://github.com/goldcaddy77/cronfish/compare/v0.24.1...v0.24.2) (2026-12-31)
 
 
