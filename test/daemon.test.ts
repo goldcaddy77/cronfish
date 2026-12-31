@@ -905,9 +905,13 @@ export default async function run() {
     const jobPath = join(root, "cron", "unref.ts");
     writeFileSync(
       jobPath,
-      `export const config = { schedule: "manual", enabled: true, timeout: 30 };
+      `import { existsSync } from "node:fs";
+export const config = { schedule: "manual", enabled: true, timeout: 30 };
 export default async function run() {
-  await new Promise((r) => setTimeout(r, 6000));
+  // Waits for the test's flag file (written once the daemon has exited); 6s is the fallback.
+  const flag = ${JSON.stringify(join(root, "daemon-exited"))};
+  const end = Date.now() + 6000;
+  while (!existsSync(flag) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
   return { summary: "outlived the daemon", ok: true };
 }
 `,
@@ -920,6 +924,7 @@ export default async function run() {
     const started = Date.now();
     const fake = Bun.spawn(["bun", "-e", code], { stdout: "ignore", stderr: "ignore" });
     await fake.exited;
+    writeFileSync(join(root, "daemon-exited"), "");
     // A ref'd runner handle would hold the daemon open for the job's 6s.
     expect(Date.now() - started).toBeLessThan(4500);
     const dbPath = join(root, ".cronfish", "db.sqlite");

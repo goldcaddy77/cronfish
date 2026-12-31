@@ -1082,7 +1082,12 @@ async function main(): Promise<void> {
   process.off("SIGTERM", earlyCleanup);
   process.off("SIGINT", earlyCleanup);
   const cleanup = makeStopHandler({
-    finish: (code) => tryFinishInvocation(store, invocationId, "crashed", code),
+    // A job whose group is alive keeps its `running` row: the daemon's sweep
+    // kills the group at its timeout or records the result it logged.
+    finish: async (code) => {
+      if (liveChildPgid !== null && isGroupAlive(liveChildPgid)) return;
+      await tryFinishInvocation(store, invocationId, "crashed", code);
+    },
     waitMs: SIGNAL_LEDGER_WAIT_MS,
     exit: (code) => process.exit(code),
     isStopping: () => releasing,
@@ -1096,7 +1101,8 @@ async function main(): Promise<void> {
           `\n[runner] ${sig}: job process group ${liveChildPgid} left running` +
             (heldLock !== null
               ? "; concurrency lock stays held until it exits"
-              : ""),
+              : "") +
+            "; the daemon's sweep times it and records its result",
         );
       }
       releaseLock();

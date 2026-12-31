@@ -9,8 +9,10 @@
 //
 // "Belongs to the run" guards against a reused process id. The kernel does not
 // hand out a pid while a process group still carries it, so within one boot a
-// group that is alive with its leader gone is the run's own group. A reboot
-// resets that, so the record carries the boot's identity. A leader that is
+// group that is alive with its leader gone is the run's own group. That holds
+// only until the group empties: once its last member exits the id is free and
+// may be reused by an unrelated group. A reboot also resets it, so the record
+// carries the boot's identity. A leader that is
 // alive must be the same process the runner saw: same start time. A record
 // without a start time is never signalled.
 
