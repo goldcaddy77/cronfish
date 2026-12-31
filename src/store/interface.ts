@@ -280,6 +280,9 @@ export interface CronStore {
   reconcileRunningInvocations(
     isOrphan: (row: RunningInvocationRow) => boolean,
   ): Promise<number>;
+  // Every row still 'running' (a handful: one per live run), for a sweep that
+  // needs to look at the run's process group and log before closing the row.
+  listRunningInvocations(): Promise<RunningInvocationRow[]>;
   setInvocationLogPath(invocationId: number, logPath: string): Promise<void>;
   getInvocationLogPath(invocationId: number): Promise<string | null>;
   getLastOkStartedAt(jobId: number): Promise<string | null>;

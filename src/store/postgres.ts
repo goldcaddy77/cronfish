@@ -368,23 +368,28 @@ export class PostgresStore implements CronStore {
   async reconcileRunningInvocations(
     isOrphan: (row: RunningInvocationRow) => boolean,
   ): Promise<number> {
-    const rows = await this.run(this.#q.listRunning());
+    const rows = await this.listRunningInvocations();
     const now = nowIso();
     let flipped = 0;
-    for (const r of rows) {
-      const row: RunningInvocationRow = {
-        id: reqNum(r.id),
-        slug: String(r.slug),
-        started_at: String(r.started_at),
-        timeout_s: num(r.timeout_s),
-        retries: num(r.retries) ?? 0,
-      };
+    for (const row of rows) {
       if (!isOrphan(row)) continue;
       flipped += affected(
         await this.run(this.#q.reconcileRunning(row.id, now)),
       );
     }
     return flipped;
+  }
+
+  // See CronStore.listRunningInvocations.
+  async listRunningInvocations(): Promise<RunningInvocationRow[]> {
+    const rows = await this.run(this.#q.listRunning());
+    return rows.map((r) => ({
+      id: reqNum(r.id),
+      slug: String(r.slug),
+      started_at: String(r.started_at),
+      timeout_s: num(r.timeout_s),
+      retries: num(r.retries) ?? 0,
+    }));
   }
 
   async setInvocationAlert(

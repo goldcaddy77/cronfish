@@ -601,15 +601,25 @@ same prune automatically once per day when `retention` is configured.
 
 ### Runs that outlive a daemon restart
 
-A run is its own process, so restarting the daemon does not stop it: it finishes and records its own
-result. If its ledger row is still `running` after a restart (the runner died, or the machine went
-down), the daemon repairs it on boot. A `running` row is treated as orphaned only when it is older
-than the longest that job can legitimately run: each attempt's `timeout` (default 300s), plus the
-retry waits, plus a 60s grace. Past that the runner has already been killed by its own timeout, so
-a live run is never touched. Orphans are marked `crashed`. If a runner finishes after its row was
-marked, its real result replaces `crashed`; a row that already finished is never rewritten. The
-daemon logs one line with the count when it repairs anything, and nothing otherwise. Rows stranded
-by older versions are repaired by the same routine on the first boot after upgrading.
+The daemon starts each run's runner in its own process group, and the runner starts the job in
+another. Restarting the daemon (launchd signals the daemon's group) therefore stops neither: the runner
+keeps timing the job, kills it at its `timeout`, and writes the result.
+
+If a runner dies while its job lives (killed, out of memory, the machine went down), nothing times the
+job any more. The daemon sweeps `running` rows at boot and once a minute. A row is treated as orphaned
+only when it is older than the longest that job can legitimately run: each attempt's `timeout`
+(default 300s), plus the retry waits, plus a 60s grace. For an orphan whose runner is gone, the daemon
+kills the job's process group (SIGTERM, then SIGKILL after 5s), which also frees the job's
+`concurrency` lock. It only does so when the group provably belongs to that run: each run records its
+group in a `<id>.log.group` file next to its log, and a recorded process id that now belongs to another
+process is never signalled.
+
+The row is then closed with the result in the run's log from its last attempt, when the log holds a
+valid result line, and as `crashed` otherwise. If a runner finishes after its row was marked, its real
+result replaces `crashed`; a row that already finished is never rewritten. A runner stopped by SIGTERM
+waits up to 3 seconds for its ledger write before it exits. After a timeout the runner sends SIGKILL to
+whatever is left of the job's group, so a grandchild that ignores SIGTERM does not outlive the run.
+The daemon logs one line with the count when it repairs anything, and nothing otherwise.
 
 ## Run results and status
 

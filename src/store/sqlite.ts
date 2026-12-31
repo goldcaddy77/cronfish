@@ -258,6 +258,11 @@ export class SqliteStore implements CronStore {
     return flipped;
   }
 
+  // See CronStore.listRunningInvocations.
+  async listRunningInvocations(): Promise<RunningInvocationRow[]> {
+    return this.#db.query(Q.SQLITE_LIST_RUNNING).all() as RunningInvocationRow[];
+  }
+
   async setInvocationAlert(
     invocationId: number,
     status: AlertLedgerStatus,

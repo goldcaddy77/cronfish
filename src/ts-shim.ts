@@ -7,11 +7,19 @@
 // emits a `__CRONFISH_RESULT_V1__::<json>` sentinel line so the runner can
 // persist it to the ledger. Void return = no sentinel (back-compat).
 
-import { SENTINEL_PREFIX } from "./result.ts";
+import { MAX_SUMMARY, SENTINEL_PREFIX } from "./result.ts";
 
 interface TsJobModule {
   config: Record<string, unknown>;
   default: () => Promise<unknown> | unknown;
+}
+
+// The run's summary for a job that threw: the error's first line, cut to the
+// summary limit. An error with no message still says that the job failed.
+export function errorSummary(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  const first = text.split("\n")[0]!.trim();
+  return (first || "job threw an error").slice(0, MAX_SUMMARY);
 }
 
 async function main(): Promise<void> {
@@ -38,7 +46,15 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((e) => {
-  console.error(`ts-shim ERROR: ${(e as Error).stack ?? (e as Error).message}`);
-  process.exit(1);
-});
+// Guarded so tests can import errorSummary without running a job.
+if (import.meta.main) {
+  main().catch((e) => {
+    console.error(
+      `ts-shim ERROR: ${(e as Error)?.stack ?? (e as Error)?.message ?? String(e)}`,
+    );
+    console.log(
+      SENTINEL_PREFIX + JSON.stringify({ summary: errorSummary(e), ok: false }),
+    );
+    process.exit(1);
+  });
+}
