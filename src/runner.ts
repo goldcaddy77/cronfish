@@ -1076,16 +1076,21 @@ async function main(): Promise<void> {
   }
 
   // Signal handlers — release lock + record crash on launchd shutdown. This
-  // supersedes earlyCleanup now that the invocation row exists, so a SIGTERM
-  // also records the run as crashed. The off→on swap is synchronous (no await
+  // supersedes earlyCleanup now that the invocation row exists. A SIGTERM
+  // records the run as crashed only when no job group is alive; otherwise the
+  // row stays `running` for the daemon's sweep. The off→on swap is synchronous (no await
   // between), so no signal can slip through with zero handlers installed.
   process.off("SIGTERM", earlyCleanup);
   process.off("SIGINT", earlyCleanup);
+  let leftRunning = false;
   const cleanup = makeStopHandler({
     // A job whose group is alive keeps its `running` row: the daemon's sweep
     // kills the group at its timeout or records the result it logged.
     finish: async (code) => {
-      if (liveChildPgid !== null && isGroupAlive(liveChildPgid)) return;
+      if (liveChildPgid !== null && isGroupAlive(liveChildPgid)) {
+        leftRunning = true;
+        return;
+      }
       await tryFinishInvocation(store, invocationId, "crashed", code);
     },
     waitMs: SIGNAL_LEDGER_WAIT_MS,
@@ -1095,7 +1100,7 @@ async function main(): Promise<void> {
       releasing = true;
     },
     beforeExit: (sig) => {
-      if (liveChildPgid !== null) {
+      if (leftRunning) {
         appendLog(
           fd,
           `\n[runner] ${sig}: job process group ${liveChildPgid} left running` +
