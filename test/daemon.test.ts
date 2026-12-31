@@ -901,6 +901,49 @@ export default async function run() {
     });
   }, 40_000);
 
+  test("a daemon with nothing else to do exits at once while the runner finishes the job", async () => {
+    const jobPath = join(root, "cron", "unref.ts");
+    writeFileSync(
+      jobPath,
+      `export const config = { schedule: "manual", enabled: true, timeout: 30 };
+export default async function run() {
+  await new Promise((r) => setTimeout(r, 6000));
+  return { summary: "outlived the daemon", ok: true };
+}
+`,
+    );
+    const daemonUrl = new URL("../src/daemon.ts", import.meta.url).pathname;
+    const code = `
+      const { makeRunnerSpawn } = await import(${JSON.stringify(daemonUrl)});
+      makeRunnerSpawn(${JSON.stringify(root)})({ slug: "unref-ts", jobPath: ${JSON.stringify(jobPath)}, trigger: "manual" });
+    `;
+    const started = Date.now();
+    const fake = Bun.spawn(["bun", "-e", code], { stdout: "ignore", stderr: "ignore" });
+    await fake.exited;
+    // A ref'd runner handle would hold the daemon open for the job's 6s.
+    expect(Date.now() - started).toBeLessThan(4500);
+    const dbPath = join(root, ".cronfish", "db.sqlite");
+    const end = Date.now() + 25_000;
+    let row: Record<string, unknown> | null = null;
+    while (Date.now() < end) {
+      try {
+        const db = new Database(dbPath, { readonly: true });
+        try {
+          row = db
+            .query("SELECT status, result_summary FROM cron_invocations ORDER BY id DESC LIMIT 1")
+            .get() as Record<string, unknown> | null;
+        } finally {
+          db.close();
+        }
+      } catch {
+        row = null; // the runner is still creating the store
+      }
+      if (row && row.status !== "running") break;
+      await Bun.sleep(100);
+    }
+    expect(row).toEqual({ status: "ok", result_summary: "outlived the daemon" });
+  }, 40_000);
+
   test("a hung job is still killed at its timeout and recorded as timeout", async () => {
     const row = await runThenKillDaemonGroup(
       "hangs",

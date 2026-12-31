@@ -179,12 +179,15 @@ describe("groupBelongsToRun — never a reused process id", () => {
     runnerStart: "r",
     pgid: 500,
     pgidStart: "Mon Jan  1 00:00:00 2026",
+    bootStart: "boot-1",
   };
   const probe = (p: {
     group: boolean;
     leader: boolean;
     start: string | null;
+    boot?: string | null;
   }): GroupProbe => ({
+    bootStart: () => (p.boot === undefined ? "boot-1" : p.boot),
     isGroupAlive: () => p.group,
     isPidAlive: () => p.leader,
     startOf: () => p.start,
@@ -192,12 +195,20 @@ describe("groupBelongsToRun — never a reused process id", () => {
 
   test.each([
     ["group gone", { group: false, leader: false, start: null }, false],
-    ["leader gone, members remain", { group: true, leader: false, start: null }, true],
+    ["leader gone, members remain, same boot", { group: true, leader: false, start: null }, true],
+    ["leader gone, machine rebooted since", { group: true, leader: false, start: null, boot: "boot-2" }, false],
+    ["leader gone, boot unreadable", { group: true, leader: false, start: null, boot: null }, false],
     ["leader alive, same start", { group: true, leader: true, start: rec.pgidStart }, true],
     ["leader alive, other start (reused id)", { group: true, leader: true, start: "Tue Feb  2 00:00:00 2026" }, false],
     ["leader alive, start unreadable", { group: true, leader: true, start: null }, false],
   ])("%s", (_n, p, expected) => {
     expect(groupBelongsToRun(rec, probe(p))).toBe(expected);
+  });
+
+  test("a leader-less group with no recorded start or boot is never signalled", () => {
+    const p = probe({ group: true, leader: false, start: null });
+    expect(groupBelongsToRun({ ...rec, pgidStart: null }, p)).toBe(false);
+    expect(groupBelongsToRun({ ...rec, bootStart: null }, p)).toBe(false);
   });
 
   test("a leader alive with no recorded start is never signalled", () => {
@@ -267,6 +278,7 @@ describe("sweep of an orphan's process group and log", () => {
       runnerStart: "gone",
       pgid: job.pid,
       pgidStart: processStartTime(job.pid),
+      bootStart: processStartTime(1),
     });
     expect(await reconcileOrphanedRuns(store, { now: later(), killGraceMs: 300, log })).toBe(1);
     await job.exited;
@@ -282,10 +294,40 @@ describe("sweep of an orphan's process group and log", () => {
       runnerStart: "gone",
       pgid: stranger.pid,
       pgidStart: "Thu Jan  1 00:00:00 1970",
+      bootStart: processStartTime(1),
     });
     expect(await reconcileOrphanedRuns(store, { now: later(), killGraceMs: 300, log })).toBe(1);
     expect(alive(stranger.pid)).toBe(true);
     expect(await status(id)).toBe("closed");
+  });
+
+  test("never signals a leader-less foreign group (stale start, other boot, no start)", async () => {
+    // A group whose leader has exited while a member lives on.
+    const stranger = Bun.spawn(["sh", "-c", "sleep 60 &"], {
+      stdout: "ignore",
+      stderr: "ignore",
+      // @ts-expect-error — Bun supports detached on spawn options
+      detached: true,
+    });
+    sleepers.push(stranger);
+    await stranger.exited;
+    expect(alive(stranger.pid)).toBe(true);
+    const cases = [
+      { pgidStart: "Thu Jan  1 00:00:00 1970", bootStart: "other boot" },
+      { pgidStart: null, bootStart: processStartTime(1) },
+    ];
+    for (const c of cases) {
+      const { id, logPath } = await orphan("");
+      writeGroupRecord(groupRecordPath(logPath), {
+        runnerPid: 2_000_000_000,
+        runnerStart: "gone",
+        pgid: stranger.pid,
+        ...c,
+      });
+      await reconcileOrphanedRuns(store, { now: later(), killGraceMs: 300, log });
+      expect(alive(stranger.pid)).toBe(true);
+      expect(await status(id)).toBe("closed");
+    }
   });
 
   test("leaves the group alone while its runner is alive", async () => {
@@ -296,6 +338,7 @@ describe("sweep of an orphan's process group and log", () => {
       runnerStart: processStartTime(process.pid),
       pgid: job.pid,
       pgidStart: processStartTime(job.pid),
+      bootStart: processStartTime(1),
     });
     await reconcileOrphanedRuns(store, { now: later(), killGraceMs: 300, log });
     expect(alive(job.pid)).toBe(true);

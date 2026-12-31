@@ -8,9 +8,11 @@
 // belongs to the run does it signal it.
 //
 // "Belongs to the run" guards against a reused process id. The kernel does not
-// hand out a pid while a process group still carries it, so a group that is
-// alive with its leader gone is the run's own group. A leader that is alive
-// must be the same process the runner saw: same start time.
+// hand out a pid while a process group still carries it, so within one boot a
+// group that is alive with its leader gone is the run's own group. A reboot
+// resets that, so the record carries the boot's identity. A leader that is
+// alive must be the same process the runner saw: same start time. A record
+// without a start time is never signalled.
 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 
@@ -19,6 +21,9 @@ export interface RunGroupRecord {
   runnerStart: string | null;
   pgid: number;
   pgidStart: string | null;
+  // Start time of pid 1: changes on reboot, so a leader-less group recorded
+  // before a reboot is never mistaken for one after it.
+  bootStart: string | null;
 }
 
 export function groupRecordPath(logPath: string): string {
@@ -81,6 +86,7 @@ export function readGroupRecord(path: string): RunGroupRecord | null {
       runnerStart: typeof o.runnerStart === "string" ? o.runnerStart : null,
       pgid: o.pgid as number,
       pgidStart: typeof o.pgidStart === "string" ? o.pgidStart : null,
+      bootStart: typeof o.bootStart === "string" ? o.bootStart : null,
     };
   } catch {
     return null;
@@ -91,12 +97,14 @@ export interface GroupProbe {
   startOf: (pid: number) => string | null;
   isGroupAlive: (pgid: number) => boolean;
   isPidAlive: (pid: number) => boolean;
+  bootStart: () => string | null;
 }
 
 const REAL_PROBE: GroupProbe = {
   startOf: processStartTime,
   isGroupAlive,
   isPidAlive,
+  bootStart: () => processStartTime(1),
 };
 
 // Is the runner that wrote this record still the same live process?
@@ -117,8 +125,12 @@ export function groupBelongsToRun(
   probe: GroupProbe = REAL_PROBE,
 ): boolean {
   if (!probe.isGroupAlive(rec.pgid)) return false;
-  if (!probe.isPidAlive(rec.pgid)) return true; // leader gone, members remain
   if (rec.pgidStart === null) return false; // cannot prove it is the same
+  if (!probe.isPidAlive(rec.pgid)) {
+    // Leader gone, members remain. Our own group while the machine has not
+    // rebooted since it was recorded; after a reboot the id may be anyone's.
+    return rec.bootStart !== null && probe.bootStart() === rec.bootStart;
+  }
   return probe.startOf(rec.pgid) === rec.pgidStart;
 }
 

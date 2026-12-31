@@ -193,6 +193,7 @@ function recordRunGroup(pgid: number | null): void {
       runnerStart: runnerStartTime,
       pgid,
       pgidStart: processStartTime(pgid),
+      bootStart: processStartTime(1),
     });
   } catch (e) {
     warn(`could not record job process group: ${(e as Error).message}`);
