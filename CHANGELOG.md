@@ -1,3 +1,10 @@
+## [0.24.2](https://github.com/goldcaddy77/cronfish/compare/v0.24.1...v0.24.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **daemon:** keep runs alive and timed out across a daemon restart (POS-2746) ([#48](https://github.com/goldcaddy77/cronfish/issues/48)) ([931b5c6](https://github.com/goldcaddy77/cronfish/commit/931b5c6a629634f37d27de0e7f559ba7b962d937))
+
 ## [0.24.1](https://github.com/goldcaddy77/cronfish/compare/v0.24.0...v0.24.1) (2026-12-30)
 
 
