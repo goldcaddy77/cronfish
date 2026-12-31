@@ -12,7 +12,7 @@ import { openSync, closeSync, fstatSync, readSync } from "node:fs";
 
 export const SENTINEL_PREFIX = "__CRONFISH_RESULT_V1__::";
 const TAIL_BYTES = 64 * 1024;
-const MAX_SUMMARY = 140;
+export const MAX_SUMMARY = 140;
 
 export interface JobResult {
   summary: string;

@@ -51,6 +51,13 @@ import { platform } from "./platform/index.ts";
 import { setFrontmatterKey, setShellFrontmatterKey } from "./frontmatter.ts";
 import { parseLastResult } from "./result.ts";
 import {
+  groupRecordPath,
+  isGroupAlive,
+  processStartTime,
+  removeGroupRecord,
+  writeGroupRecord,
+} from "./run-group.ts";
+import {
   alertStatusFor,
   dispatchAlert,
   type DispatchOutcome,
@@ -85,6 +92,8 @@ __CRONFISH_RESULT_V1__::{"summary":"...","ok":true|false,"metrics":{...}}
 Set ok to false only if the work failed or could not complete (errors, blocked): cronfish records the run as failed. If there was nothing to do, set ok to true. Summary ≤140 chars. No markdown, no code fences.`;
 const LOCK_POLL_MS = 2_000;
 const KILL_GRACE_MS = 5_000;
+// The longest a stopped runner waits for its ledger write before it exits.
+export const SIGNAL_LEDGER_WAIT_MS = 3_000;
 
 const CLAUDE_BIN =
   process.env.CLAUDE_BIN ??
@@ -163,6 +172,33 @@ let heldLock: FlockHandle | null = null;
 // The pgid of the job process this runner has spawned and not yet reaped, or
 // null. Set in the same synchronous step as the spawn, like heldLock.
 let liveChildPgid: number | null = null;
+
+// Where this run's job-group record lives (see run-group.ts), or null before
+// the log path is known. The runner's own start time is read once.
+let groupRecordFile: string | null = null;
+let runnerStartTime: string | null = null;
+
+// Record the job's process group for the daemon's sweep, or clear the record
+// when the job has been reaped.
+function recordRunGroup(pgid: number | null): void {
+  if (groupRecordFile === null) return;
+  if (pgid === null) {
+    removeGroupRecord(groupRecordFile);
+    return;
+  }
+  runnerStartTime ??= processStartTime(process.pid);
+  try {
+    writeGroupRecord(groupRecordFile, {
+      runnerPid: process.pid,
+      runnerStart: runnerStartTime,
+      pgid,
+      pgidStart: processStartTime(pgid),
+      bootStart: processStartTime(1),
+    });
+  } catch (e) {
+    warn(`could not record job process group: ${(e as Error).message}`);
+  }
+}
 
 // The live process group a lock record names as a running job, or null.
 // EPERM reads as dead: jobs run as this user, so it means a reused pgid.
@@ -272,11 +308,13 @@ interface SpawnResult {
   timedOut: boolean;
 }
 
-async function runSpawn(
+export async function runSpawn(
   spec: SpawnSpec,
   fd: number,
   timeoutS: number,
+  opts: { killGraceMs?: number } = {},
 ): Promise<SpawnResult> {
+  const killGraceMs = opts.killGraceMs ?? KILL_GRACE_MS;
   const proc = Bun.spawn(spec.cmd, {
     cwd: spec.cwd,
     stdout: fd,
@@ -290,6 +328,7 @@ async function runSpawn(
   });
   liveChildPgid = proc.pid;
   recordChildGroup(proc.pid);
+  recordRunGroup(proc.pid);
   if (spec.stdin === "pipe" && spec.stdinPayload && proc.stdin) {
     const writer = proc.stdin as unknown as {
       write: (s: string) => void;
@@ -300,40 +339,79 @@ async function runSpawn(
   }
 
   let timedOut = false;
+  let termAt = 0;
+  let killTimer: ReturnType<typeof setTimeout> | undefined;
   const timer = setTimeout(() => {
     timedOut = true;
+    termAt = Date.now();
     appendLog(
       fd,
       `\n[runner] timeout after ${timeoutS}s — killing process group`,
     );
-    killTree(proc.pid);
+    killTree(proc.pid, "SIGTERM");
+    killTimer = setTimeout(() => killTree(proc.pid, "SIGKILL"), killGraceMs);
   }, timeoutS * 1000);
 
   const code = await proc.exited;
   clearTimeout(timer);
+  if (timedOut) {
+    // The main process is gone but a grandchild may have ignored SIGTERM.
+    // Give the group what is left of the grace to wind down, then SIGKILL
+    // what remains, so nothing outlives the timeout.
+    while (isGroupAlive(proc.pid) && Date.now() < termAt + killGraceMs) {
+      await Bun.sleep(50);
+    }
+    clearTimeout(killTimer);
+    if (isGroupAlive(proc.pid)) killTree(proc.pid, "SIGKILL");
+  }
   liveChildPgid = null;
   recordChildGroup(null);
+  recordRunGroup(null);
   return { code: timedOut ? 124 : code, timedOut };
 }
 
-function killTree(pid: number | undefined): void {
+function killTree(pid: number | undefined, sig: NodeJS.Signals): void {
   if (pid === undefined) return;
   try {
-    process.kill(-pid, "SIGTERM");
+    process.kill(-pid, sig);
   } catch {
     try {
-      process.kill(pid, "SIGTERM");
+      process.kill(pid, sig);
     } catch {}
   }
-  setTimeout(() => {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
+}
+
+// The handler for SIGTERM/SIGINT once the run's ledger row exists. It writes
+// the crash status, waits for that write for at most `waitMs` (on Postgres the
+// write is a network round-trip that process.exit would cut off, leaving the
+// row 'running'), then runs `beforeExit` and exits 143/130. A write that
+// fails or never answers still ends in the exit.
+export function makeStopHandler(h: {
+  finish: (exitCode: number) => Promise<void>;
+  waitMs: number;
+  exit: (code: number) => void;
+  isStopping: () => boolean;
+  markStopping: () => void;
+  beforeExit: (sig: NodeJS.Signals) => void;
+}): (sig: NodeJS.Signals) => void {
+  return (sig) => {
+    if (h.isStopping()) return;
+    h.markStopping();
+    const code = sig === "SIGTERM" ? 143 : 130;
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((r) => {
+      waitTimer = setTimeout(r, h.waitMs);
+    });
+    const write = h.finish(code).catch(() => {});
+    void Promise.race([write, limit]).then(() => {
+      clearTimeout(waitTimer);
       try {
-        process.kill(pid, "SIGKILL");
-      } catch {}
-    }
-  }, KILL_GRACE_MS).unref?.();
+        h.beforeExit(sig);
+      } finally {
+        h.exit(code);
+      }
+    });
+  };
 }
 
 // --- Per-kind execution ---
@@ -988,6 +1066,7 @@ async function main(): Promise<void> {
     }
   }
 
+  groupRecordFile = groupRecordPath(logFile);
   console.log(`[runner] logging to ${logFile}`);
   const fd = openSync(logFile, "a");
   appendLog(fd, `[runner] slug=${job.slug} start ${new Date().toISOString()}`);
@@ -1002,38 +1081,28 @@ async function main(): Promise<void> {
   // between), so no signal can slip through with zero handlers installed.
   process.off("SIGTERM", earlyCleanup);
   process.off("SIGINT", earlyCleanup);
-  const cleanup = (sig: NodeJS.Signals): void => {
-    if (releasing) return;
-    releasing = true;
-    // The store method's sync bun:sqlite write executes synchronously before
-    // this handler's process.exit — the returned promise is intentionally
-    // unawaited (a signal handler can't yield to the event loop).
-    //
-    // DIALECT CAVEAT (Postgres, CAD-790): with an async PostgresStore this
-    // crash-status write is a network round-trip that will NOT complete before
-    // process.exit — the invocation row stays 'running'. The repair is the
-    // daemon's reconcileOrphanedRuns (daemon.ts): at boot and daily it marks a
-    // 'running' row 'crashed' once it is older than maxRunMs. Sync bun:sqlite is
-    // unaffected — the write lands before exit.
-    void tryFinishInvocation(
-      store,
-      invocationId,
-      "crashed",
-      sig === "SIGTERM" ? 143 : 130,
-    );
-    if (liveChildPgid !== null) {
-      appendLog(
-        fd,
-        `\n[runner] ${sig}: job process group ${liveChildPgid} left running` +
-          (heldLock !== null
-            ? "; concurrency lock stays held until it exits"
-            : ""),
-      );
-    }
-    releaseLock();
-    if (oneTimeLock) releaseFlock(oneTimeLock);
-    process.exit(sig === "SIGTERM" ? 143 : 130);
-  };
+  const cleanup = makeStopHandler({
+    finish: (code) => tryFinishInvocation(store, invocationId, "crashed", code),
+    waitMs: SIGNAL_LEDGER_WAIT_MS,
+    exit: (code) => process.exit(code),
+    isStopping: () => releasing,
+    markStopping: () => {
+      releasing = true;
+    },
+    beforeExit: (sig) => {
+      if (liveChildPgid !== null) {
+        appendLog(
+          fd,
+          `\n[runner] ${sig}: job process group ${liveChildPgid} left running` +
+            (heldLock !== null
+              ? "; concurrency lock stays held until it exits"
+              : ""),
+        );
+      }
+      releaseLock();
+      if (oneTimeLock) releaseFlock(oneTimeLock);
+    },
+  });
   process.on("SIGTERM", cleanup);
   process.on("SIGINT", cleanup);
 

@@ -3,7 +3,7 @@
 // reachable) via the shared harness.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { maxRunMs } from "../src/runner.ts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,6 +13,14 @@ import {
 } from "../src/daemon.ts";
 import type { CronStore } from "../src/store/index.ts";
 import type { JobMeta } from "../src/jobs.ts";
+import {
+  groupBelongsToRun,
+  groupRecordPath,
+  isGroupAlive,
+  processStartTime,
+  writeGroupRecord,
+  type GroupProbe,
+} from "../src/run-group.ts";
 import { BACKENDS, type StoreKit } from "./support/store-harness.ts";
 
 function meta(overrides: Partial<JobMeta> & { slug: string }): JobMeta {
@@ -160,5 +168,217 @@ describe.each(BACKENDS)("daily housekeeping reconcile [%s]", (_name, factory) =>
     } finally {
       await dispose();
     }
+  });
+});
+
+// --- The sweep's reach: process groups and logs ---
+
+describe("groupBelongsToRun — never a reused process id", () => {
+  const rec = {
+    runnerPid: 1,
+    runnerStart: "r",
+    pgid: 500,
+    pgidStart: "Mon Jan  1 00:00:00 2026",
+    bootStart: "boot-1",
+  };
+  const probe = (p: {
+    group: boolean;
+    leader: boolean;
+    start: string | null;
+    boot?: string | null;
+  }): GroupProbe => ({
+    bootStart: () => (p.boot === undefined ? "boot-1" : p.boot),
+    isGroupAlive: () => p.group,
+    isPidAlive: () => p.leader,
+    startOf: () => p.start,
+  });
+
+  test.each([
+    ["group gone", { group: false, leader: false, start: null }, false],
+    ["leader gone, members remain, same boot", { group: true, leader: false, start: null }, true],
+    ["leader gone, machine rebooted since", { group: true, leader: false, start: null, boot: "boot-2" }, false],
+    ["leader gone, boot unreadable", { group: true, leader: false, start: null, boot: null }, false],
+    ["leader alive, same start", { group: true, leader: true, start: rec.pgidStart }, true],
+    ["leader alive, other start (reused id)", { group: true, leader: true, start: "Tue Feb  2 00:00:00 2026" }, false],
+    ["leader alive, start unreadable", { group: true, leader: true, start: null }, false],
+  ])("%s", (_n, p, expected) => {
+    expect(groupBelongsToRun(rec, probe(p))).toBe(expected);
+  });
+
+  test("a leader-less group with no recorded start or boot is never signalled", () => {
+    const p = probe({ group: true, leader: false, start: null });
+    expect(groupBelongsToRun({ ...rec, pgidStart: null }, p)).toBe(false);
+    expect(groupBelongsToRun({ ...rec, bootStart: null }, p)).toBe(false);
+  });
+
+  test("a leader alive with no recorded start is never signalled", () => {
+    const noStart = { ...rec, pgidStart: null };
+    expect(
+      groupBelongsToRun(noStart, probe({ group: true, leader: true, start: "x" })),
+    ).toBe(false);
+  });
+});
+
+describe("sweep of an orphan's process group and log", () => {
+  let store: CronStore;
+  let kit: StoreKit;
+  let dispose: () => Promise<void>;
+  let dir: string;
+  const sleepers: Bun.Subprocess[] = [];
+  const log = (): void => {};
+
+  beforeEach(async () => {
+    const built = await BACKENDS[0]![1]();
+    store = built.store;
+    kit = built.kit;
+    dispose = built.dispose;
+    dir = mkdtempSync(join(tmpdir(), "cronfish-sweep-"));
+  });
+  afterEach(async () => {
+    for (const p of sleepers.splice(0)) {
+      try {
+        process.kill(-p.pid, "SIGKILL");
+      } catch {}
+    }
+    rmSync(dir, { recursive: true, force: true });
+    await dispose();
+  });
+
+  // An overdue running row whose log is `logText`; returns its id and log path.
+  async function orphan(logText: string): Promise<{ id: number; logPath: string }> {
+    await store.upsertJob(meta({ slug: "sweep-md" }));
+    const jobId = (await store.getJobIdBySlug("sweep-md"))!;
+    const id = await store.startInvocation(jobId, "schedule", "/tmp/unused.log");
+    const logPath = join(dir, `${id}.log`);
+    writeFileSync(logPath, logText);
+    await store.setInvocationLogPath(id, logPath);
+    return { id, logPath };
+  }
+  const later = (): Date => new Date(Date.now() + 2 * HOUR_MS);
+  const status = async (id: number): Promise<unknown> =>
+    (await store.listRunningInvocations()).some((r) => r.id === id) ? "running" : "closed";
+
+  function detachedSleeper(): Bun.Subprocess {
+    const p = Bun.spawn(["sleep", "60"], {
+      stdout: "ignore",
+      stderr: "ignore",
+      // @ts-expect-error — Bun supports detached on spawn options
+      detached: true,
+    });
+    sleepers.push(p);
+    return p;
+  }
+  const alive = (pgid: number): boolean => isGroupAlive(pgid);
+
+  test("kills the group of a dead runner when it is provably the run's own", async () => {
+    const { id, logPath } = await orphan("");
+    const job = detachedSleeper();
+    writeGroupRecord(groupRecordPath(logPath), {
+      runnerPid: 2_000_000_000,
+      runnerStart: "gone",
+      pgid: job.pid,
+      pgidStart: processStartTime(job.pid),
+      bootStart: processStartTime(1),
+    });
+    expect(await reconcileOrphanedRuns(store, { now: later(), killGraceMs: 300, log })).toBe(1);
+    await job.exited;
+    expect(alive(job.pid)).toBe(false);
+    expect(await status(id)).toBe("closed");
+  });
+
+  test("never signals a group that is not the run's own (reused id), and still closes the row", async () => {
+    const { id, logPath } = await orphan("");
+    const stranger = detachedSleeper();
+    writeGroupRecord(groupRecordPath(logPath), {
+      runnerPid: 2_000_000_000,
+      runnerStart: "gone",
+      pgid: stranger.pid,
+      pgidStart: "Thu Jan  1 00:00:00 1970",
+      bootStart: processStartTime(1),
+    });
+    expect(await reconcileOrphanedRuns(store, { now: later(), killGraceMs: 300, log })).toBe(1);
+    expect(alive(stranger.pid)).toBe(true);
+    expect(await status(id)).toBe("closed");
+  });
+
+  test("never signals a leader-less foreign group (stale start, other boot, no start)", async () => {
+    // A group whose leader has exited while a member lives on.
+    const stranger = Bun.spawn(["sh", "-c", "sleep 60 &"], {
+      stdout: "ignore",
+      stderr: "ignore",
+      // @ts-expect-error — Bun supports detached on spawn options
+      detached: true,
+    });
+    sleepers.push(stranger);
+    await stranger.exited;
+    expect(alive(stranger.pid)).toBe(true);
+    const cases = [
+      { pgidStart: "Thu Jan  1 00:00:00 1970", bootStart: "other boot" },
+      { pgidStart: null, bootStart: processStartTime(1) },
+    ];
+    for (const c of cases) {
+      const { id, logPath } = await orphan("");
+      writeGroupRecord(groupRecordPath(logPath), {
+        runnerPid: 2_000_000_000,
+        runnerStart: "gone",
+        pgid: stranger.pid,
+        ...c,
+      });
+      await reconcileOrphanedRuns(store, { now: later(), killGraceMs: 300, log });
+      expect(alive(stranger.pid)).toBe(true);
+      expect(await status(id)).toBe("closed");
+    }
+  });
+
+  test("leaves the group alone while its runner is alive", async () => {
+    const { logPath } = await orphan("");
+    const job = detachedSleeper();
+    writeGroupRecord(groupRecordPath(logPath), {
+      runnerPid: process.pid,
+      runnerStart: processStartTime(process.pid),
+      pgid: job.pid,
+      pgidStart: processStartTime(job.pid),
+      bootStart: processStartTime(1),
+    });
+    await reconcileOrphanedRuns(store, { now: later(), killGraceMs: 300, log });
+    expect(alive(job.pid)).toBe(true);
+  });
+
+  const ledger = async (id: number) =>
+    (await kit.invocationFields(id, ["status", "exit_code", "result_summary"]))!;
+  const line = (o: object): string => `__CRONFISH_RESULT_V1__::${JSON.stringify(o)}\n`;
+
+  test("an orphan whose last attempt left a valid result is recorded with it, not crashed", async () => {
+    const { id } = await orphan(
+      line({ summary: "first attempt", ok: false }) +
+        "\n[runner] retry 1/1 — waiting 5s\n" +
+        line({ summary: "second attempt", ok: true }) +
+        "\n[runner] exit=0 duration=1.0s\n",
+    );
+    await reconcileOrphanedRuns(store, { now: later(), log });
+    expect(await ledger(id)).toEqual({
+      status: "ok",
+      exit_code: 0,
+      result_summary: "second attempt",
+    });
+  });
+
+  test("a result only from an earlier attempt is not taken for the last one", async () => {
+    const { id } = await orphan(
+      line({ summary: "first attempt", ok: true }) +
+        "\n[runner] retry 1/1 — waiting 5s\nno result yet\n",
+    );
+    await reconcileOrphanedRuns(store, { now: later(), log });
+    expect(await ledger(id)).toEqual({
+      status: "crashed",
+      exit_code: null,
+      result_summary: null,
+    });
+  });
+
+  test("a result with ok:false is recorded as fail", async () => {
+    const { id } = await orphan(line({ summary: "could not finish", ok: false }));
+    await reconcileOrphanedRuns(store, { now: later(), log });
+    expect((await ledger(id)).status).toBe("fail");
   });
 });

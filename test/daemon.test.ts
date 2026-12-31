@@ -818,3 +818,142 @@ describe("daemon tickOnce — heartbeat", () => {
     expect(Date.parse(hb.last_tick_at)).toBeGreaterThan(0);
   });
 });
+
+// A daemon restart signals the daemon's whole process group. These start a
+// stand-in daemon (own group) that spawns a real runner with makeRunnerSpawn,
+// kill that group, and read what the surviving runner wrote to the ledger.
+describe("daemon restart — runs survive in their own group", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "cronfish-restart-"));
+    mkdirSync(join(root, "cron"), { recursive: true });
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function runThenKillDaemonGroup(
+    slug: string,
+    source: string,
+  ): Promise<Record<string, unknown>> {
+    const jobPath = join(root, "cron", `${slug}.ts`);
+    writeFileSync(jobPath, source);
+    const daemonUrl = new URL("../src/daemon.ts", import.meta.url).pathname;
+    const code = `
+      const { makeRunnerSpawn } = await import(${JSON.stringify(daemonUrl)});
+      makeRunnerSpawn(${JSON.stringify(root)})({
+        slug: ${JSON.stringify(`${slug}-ts`)}, jobPath: ${JSON.stringify(jobPath)}, trigger: "manual",
+      });
+      setInterval(() => {}, 1000);
+    `;
+    const fake = Bun.spawn(["bun", "-e", code], {
+      stdout: "ignore",
+      stderr: "ignore",
+      // @ts-expect-error — Bun supports detached on spawn options
+      detached: true,
+    });
+    const logs = join(root, ".cronfish", "logs", `${slug}-ts`);
+    try {
+      // The job is running once its group record exists.
+      const deadline = Date.now() + 15_000;
+      const recorded = (): boolean =>
+        existsSync(logs) && readdirSync(logs).some((f) => f.endsWith(".group"));
+      while (!recorded() && Date.now() < deadline) await Bun.sleep(50);
+      expect(recorded()).toBe(true);
+      process.kill(-fake.pid, "SIGKILL"); // the restart
+      await fake.exited;
+      const db = new Database(join(root, ".cronfish", "db.sqlite"));
+      try {
+        const q = db.query(
+          "SELECT status, exit_code, result_summary FROM cron_invocations ORDER BY id DESC LIMIT 1",
+        );
+        let row = q.get() as Record<string, unknown>;
+        const end = Date.now() + 20_000;
+        while (row?.status === "running" && Date.now() < end) {
+          await Bun.sleep(100);
+          row = q.get() as Record<string, unknown>;
+        }
+        return row;
+      } finally {
+        db.close();
+      }
+    } finally {
+      try {
+        process.kill(-fake.pid, "SIGKILL");
+      } catch {}
+    }
+  }
+
+  test("a running job finishes with its real status, exit code and summary", async () => {
+    const row = await runThenKillDaemonGroup(
+      "finishes",
+      `export const config = { schedule: "manual", enabled: true, timeout: 30 };
+export default async function run() {
+  await new Promise((r) => setTimeout(r, 1500));
+  return { summary: "finished after the restart", ok: true };
+}
+`,
+    );
+    expect(row).toEqual({
+      status: "ok",
+      exit_code: 0,
+      result_summary: "finished after the restart",
+    });
+  }, 40_000);
+
+  test("a daemon with nothing else to do exits at once while the runner finishes the job", async () => {
+    const jobPath = join(root, "cron", "unref.ts");
+    writeFileSync(
+      jobPath,
+      `export const config = { schedule: "manual", enabled: true, timeout: 30 };
+export default async function run() {
+  await new Promise((r) => setTimeout(r, 6000));
+  return { summary: "outlived the daemon", ok: true };
+}
+`,
+    );
+    const daemonUrl = new URL("../src/daemon.ts", import.meta.url).pathname;
+    const code = `
+      const { makeRunnerSpawn } = await import(${JSON.stringify(daemonUrl)});
+      makeRunnerSpawn(${JSON.stringify(root)})({ slug: "unref-ts", jobPath: ${JSON.stringify(jobPath)}, trigger: "manual" });
+    `;
+    const started = Date.now();
+    const fake = Bun.spawn(["bun", "-e", code], { stdout: "ignore", stderr: "ignore" });
+    await fake.exited;
+    // A ref'd runner handle would hold the daemon open for the job's 6s.
+    expect(Date.now() - started).toBeLessThan(4500);
+    const dbPath = join(root, ".cronfish", "db.sqlite");
+    const end = Date.now() + 25_000;
+    let row: Record<string, unknown> | null = null;
+    while (Date.now() < end) {
+      try {
+        const db = new Database(dbPath, { readonly: true });
+        try {
+          row = db
+            .query("SELECT status, result_summary FROM cron_invocations ORDER BY id DESC LIMIT 1")
+            .get() as Record<string, unknown> | null;
+        } finally {
+          db.close();
+        }
+      } catch {
+        row = null; // the runner is still creating the store
+      }
+      if (row && row.status !== "running") break;
+      await Bun.sleep(100);
+    }
+    expect(row).toEqual({ status: "ok", result_summary: "outlived the daemon" });
+  }, 40_000);
+
+  test("a hung job is still killed at its timeout and recorded as timeout", async () => {
+    const row = await runThenKillDaemonGroup(
+      "hangs",
+      `export const config = { schedule: "manual", enabled: true, timeout: 2 };
+export default async function run() {
+  await new Promise((r) => setTimeout(r, 60_000));
+}
+`,
+    );
+    expect(row.status).toBe("timeout");
+    expect(row.exit_code).toBe(124);
+  }, 40_000);
+});

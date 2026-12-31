@@ -27,11 +27,22 @@ import { dirname, join } from "node:path";
 import {
   openStore,
   type CronStore,
+  type InvocationResultRow,
+  type InvocationStatus,
   type InvocationTrigger,
   type JobSyncStateRow,
+  type RunningInvocationRow,
 } from "./store/index.ts";
 import { loadJob, slugFromPath, walkJobFiles } from "./jobs.ts";
 import { maxRunMs } from "./runner.ts";
+import { parseLastResult } from "./result.ts";
+import {
+  groupRecordPath,
+  killRunGroup,
+  readGroupRecord,
+  removeGroupRecord,
+  runnerIsAlive,
+} from "./run-group.ts";
 import { loadRetention } from "./config.ts";
 import { ledgerPruneTotal, pruneLogsAsync } from "./prune.ts";
 import { computeNextRun } from "./next-run.ts";
@@ -566,6 +577,10 @@ async function drainRunRequests(ctx: DaemonCtx, now: Date): Promise<void> {
 // startedAt are downtime gaps — the catch-up dispatch owns those, no alert.
 export const MISSED_CHECK_EVERY_TICKS = 60;
 
+// The orphan sweep (reconcileOrphanedRuns) runs once a minute, off the tick:
+// it may wait on a killed job group, so the loop never awaits it.
+export const SWEEP_EVERY_TICKS = 60;
+
 export async function checkMissedRuns(
   ctx: DaemonCtx,
   now: Date,
@@ -740,12 +755,22 @@ export function makeRunnerSpawn(consumerRoot: string): SpawnFn {
     if (req.runRequestId !== undefined) {
       env.CRONFISH_RUN_REQUEST_ID = String(req.runRequestId);
     }
+    // Detached: the runner gets its own process group, so a daemon restart
+    // (launchd signals the daemon's whole group) leaves it running to time the
+    // job and write the result. The job it starts is detached the same way.
     const proc = Bun.spawn(["bun", runnerTs, req.jobPath], {
       cwd: consumerRoot,
       env,
       stdout: "inherit",
       stderr: "inherit",
+      // @ts-expect-error — Bun supports detached on spawn options
+      detached: true,
     });
+    // The runner outlives the daemon on purpose; do not let its handle hold the
+    // daemon's event loop open when the daemon shuts down.
+    // The runner outlives the daemon on purpose; do not let its handle hold the
+    // daemon's event loop open when the daemon shuts down.
+    proc.unref();
     children.add(proc.pid);
     console.error(
       `[daemon] spawn ${req.slug} trigger=${req.trigger} pid=${proc.pid}`,
@@ -921,23 +946,65 @@ export function releaseDaemonLock(consumerRoot: string, pid: number): void {
   } catch {}
 }
 
-// Boot repair for ledger rows a previous daemon life left 'running'.
+// How long the sweep gives a job's process group to exit on SIGTERM before it
+// sends SIGKILL.
+export const SWEEP_KILL_GRACE_MS = 5_000;
+
+// The last attempt's result and exit code, read from a run's log. A log holds
+// every attempt; a retry starts after the last "[runner] retry" line, so an
+// earlier attempt's result is never taken for the final one.
+export async function lastAttemptOutcome(
+  logPath: string,
+): Promise<{ result: InvocationResultRow | null; exitCode: number | null }> {
+  let buf: Buffer;
+  try {
+    buf = readFileSync(logPath);
+  } catch {
+    return { result: null, exitCode: null };
+  }
+  let offset = 0;
+  const retryAt = buf.lastIndexOf("\n[runner] retry ");
+  if (retryAt !== -1) {
+    const eol = buf.indexOf("\n", retryAt + 1);
+    offset = eol === -1 ? buf.length : eol + 1;
+  }
+  let result: InvocationResultRow | null = null;
+  try {
+    const parsed = await parseLastResult(logPath, offset);
+    if (parsed.result) {
+      result = {
+        summary: parsed.result.summary,
+        ok: parsed.result.ok ?? null,
+        json: JSON.stringify(parsed.result),
+        truncated: parsed.truncated,
+      };
+    }
+  } catch {}
+  const exits = [...buf.subarray(offset).toString("utf-8").matchAll(/^\[runner\] exit=(-?\d+) /gm)];
+  const last = exits[exits.length - 1];
+  return { result, exitCode: last ? parseInt(last[1]!, 10) : null };
+}
+
+// Repair ledger rows a run left 'running' past the longest it can last.
 //
-// A runner is its own process: it outlives a daemon restart and writes its own
-// result, so at boot a 'running' row is NOT proof of a dead run. (Every restart
-// leaves live runners going.) The ledger records no runner pid, so the rule
-// uses what it does record: a row is orphaned only when it is older than the
-// longest a run of that job can last (maxRunMs: every attempt's timeout plus
-// retry waits plus a grace). Past that, the runner has already been killed by
-// its own timeout, so it cannot be alive. A younger row is left alone even if
-// its runner is dead; the next boot repairs it once it ages past the ceiling.
+// A runner is its own process (its own group, so a daemon restart leaves it
+// alone) and writes its own result, so a 'running' row is NOT proof of a dead
+// run. The ledger records no runner pid, so the rule uses what it does record:
+// a row is orphaned only when it is older than the longest a run of that job
+// can last (maxRunMs: every attempt's timeout plus retry waits plus a grace).
+// Past that, a live runner has already killed its job at its own timeout.
 //
-// Orphans become 'crashed'. A runner that finishes later still writes its real
-// result over 'crashed', and the store never rewrites a row that already
-// finished. Logs one line with the count when it repaired anything; silent
-// otherwise. The same routine repairs rows stranded by older versions, so there
-// is no separate one-time sweep, and it re-runs with the daily housekeeping so
-// a young dead row is repaired within a day without another restart.
+// For each orphan: if the runner that started it is dead and the job's process
+// group (named in the run's `.group` record) is still alive and provably the
+// run's own, the group gets SIGTERM, then SIGKILL, so a hung job cannot keep
+// its concurrency lock. Then the row is closed: with the result its log holds
+// from the last attempt, when there is a valid one, otherwise 'crashed'.
+// A runner that finishes later still writes its real result over 'crashed',
+// and the store never rewrites a row that already finished.
+//
+// The daemon runs this at boot and every minute (SWEEP_EVERY_TICKS), and with
+// the daily housekeeping. Logs one line with the count when it repaired
+// anything; silent otherwise.
 //
 // Known limit: the ceiling is computed from the job's CURRENT timeout/retries.
 // If the job file was edited to a lower timeout while a run was in flight, the
@@ -945,21 +1012,72 @@ export function releaseDaemonLock(consumerRoot: string, pid: number): void {
 // when it finishes.
 export async function reconcileOrphanedRuns(
   store: CronStore,
-  opts: { now?: Date; log?: (msg: string) => void } = {},
+  opts: {
+    now?: Date;
+    log?: (msg: string) => void;
+    killGraceMs?: number;
+  } = {},
 ): Promise<number> {
   const nowMs = (opts.now ?? new Date()).getTime();
   const log = opts.log ?? ((m) => console.error(m));
-  const repaired = await store.reconcileRunningInvocations((row) => {
+  const rows = await store.listRunningInvocations();
+  let repaired = 0;
+  for (const row of rows) {
     const startedMs = Date.parse(row.started_at);
-    if (Number.isNaN(startedMs)) return false;
-    return nowMs - startedMs > maxRunMs(row.timeout_s, row.retries);
-  });
+    if (Number.isNaN(startedMs)) continue;
+    if (nowMs - startedMs <= maxRunMs(row.timeout_s, row.retries)) continue;
+    try {
+      if (await closeOrphan(store, row, opts.killGraceMs ?? SWEEP_KILL_GRACE_MS, log)) {
+        repaired++;
+      }
+    } catch (e) {
+      // One bad row never stops the rest; the next sweep tries it again.
+      log(`[daemon] orphan ${row.slug} #${row.id}: ${(e as Error).message}`);
+    }
+  }
   if (repaired > 0) {
-    log(
-      `[daemon] reconciled ${repaired} orphaned run(s) left running by a previous daemon`,
-    );
+    log(`[daemon] reconciled ${repaired} orphaned run(s) left running`);
   }
   return repaired;
+}
+
+async function closeOrphan(
+  store: CronStore,
+  row: RunningInvocationRow,
+  killGraceMs: number,
+  log: (msg: string) => void,
+): Promise<boolean> {
+  const logPath = await store.getInvocationLogPath(row.id);
+  const recordPath = logPath === null ? null : groupRecordPath(logPath);
+  const rec = recordPath === null ? null : readGroupRecord(recordPath);
+  if (rec && !runnerIsAlive(rec)) {
+    const outcome = await killRunGroup(rec, killGraceMs);
+    if (outcome === "killed") {
+      log(`[daemon] killed job process group ${rec.pgid} of ${row.slug} #${row.id}`);
+    }
+  }
+  const { result, exitCode } =
+    logPath === null
+      ? { result: null, exitCode: null }
+      : await lastAttemptOutcome(logPath);
+  // The guarded flip: a row that finished since it was listed is left alone.
+  const flipped = await store.reconcileRunningInvocations((r) => r.id === row.id);
+  if (flipped === 0) return false;
+  if (result) {
+    const status: InvocationStatus =
+      exitCode === 124
+        ? "timeout"
+        : exitCode !== null && exitCode !== 0
+          ? "fail"
+          : result.ok === false
+            ? "fail"
+            : "ok";
+    await store.finishInvocation(row.id, status, exitCode, result);
+  }
+  if (recordPath !== null && !(rec && runnerIsAlive(rec))) {
+    removeGroupRecord(recordPath);
+  }
+  return true;
 }
 
 // Foreground loop for `cronfish daemon`. SIGTERM/SIGINT stop the ticking and
@@ -1027,6 +1145,10 @@ export async function runDaemonLoop(
   // stall the tick loop (a stalled loop = stale heartbeat = `cron sync`
   // mistaking the daemon for dead).
   let missedCheckInFlight = false;
+  // One sweep at a time: a slow one (waiting on a job group to die) is not
+  // started over by the next minute's.
+  let sweepInFlight = false;
+  let lastSweep: Promise<void> = Promise.resolve();
   while (opts.isRunning()) {
     const t0 = Date.now();
     // MUST await: today the tick runs to completion before the next sleep,
@@ -1043,6 +1165,17 @@ export async function runDaemonLoop(
           missedCheckInFlight = false;
         });
     }
+    if (ticks % SWEEP_EVERY_TICKS === 0 && !sweepInFlight) {
+      sweepInFlight = true;
+      lastSweep = reconcileOrphanedRuns(ctx.store)
+        .then(() => {})
+        .catch((e) => {
+          console.error(`[daemon] orphan sweep: ${(e as Error).message}`);
+        })
+        .finally(() => {
+          sweepInFlight = false;
+        });
+    }
     const elapsed = Date.now() - t0;
     if (elapsed > TICK_MS) {
       console.error(`[daemon] slow tick: ${elapsed}ms`);
@@ -1050,6 +1183,8 @@ export async function runDaemonLoop(
     if (!opts.isRunning()) break;
     await Bun.sleep(Math.max(0, TICK_MS - elapsed));
   }
+  // A sweep mid-kill finishes (at most its grace) before the store closes.
+  await lastSweep;
   await shutdownDaemon(ctx, opts.release);
 }
 

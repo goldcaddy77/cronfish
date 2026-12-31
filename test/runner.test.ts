@@ -18,8 +18,15 @@ import {
   resolveEntrypoint,
   resolveStatus,
   childGroupHolder,
+  makeStopHandler,
+  runSpawn,
   tryAcquireJobLock,
 } from "../src/runner.ts";
+import { reconcileOrphanedRuns } from "../src/daemon.ts";
+import { isGroupAlive, readGroupRecord } from "../src/run-group.ts";
+import { MAX_SUMMARY } from "../src/result.ts";
+import { errorSummary } from "../src/ts-shim.ts";
+import { Database } from "bun:sqlite";
 import { releaseFlock } from "../src/oneTime.ts";
 import { openStore } from "../src/store/index.ts";
 import { loadJob, type JobMeta } from "../src/jobs.ts";
@@ -1062,4 +1069,186 @@ describe("resolveEntrypoint — claude.entrypoint_command", () => {
     configure("true");
     expect(resolveEntrypoint(job(), fd)).toBeUndefined();
   });
+});
+
+describe("runner — timeout, stop signal, thrown error", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "cronfish-stop-"));
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("a grandchild that ignores SIGTERM is dead once the timeout is over", async () => {
+    const pidFile = join(root, "grandchild.pid");
+    const fd = openSync(join(root, "run.log"), "a");
+    // The inner shell ignores SIGTERM (and passes that on to its sleep).
+    const inner = `trap "" TERM; echo $$ > ${pidFile}; sleep 30`;
+    const r = await runSpawn(
+      { cmd: ["sh", "-c", `sh -c '${inner}' & sleep 30`], cwd: root },
+      fd,
+      0.5,
+      { killGraceMs: 200 },
+    );
+    closeSync(fd);
+    expect(r).toEqual({ code: 124, timedOut: true });
+    const pid = parseInt(readFileSync(pidFile, "utf-8"), 10);
+    expect(() => process.kill(pid, 0)).toThrow();
+  }, 10_000);
+
+  // The ledger write of a stopped runner: waits for it, but only so long.
+  function stopWith(finish: () => Promise<void>, waitMs: number) {
+    const events: string[] = [];
+    let stopping = false;
+    let done!: () => void;
+    const exited = new Promise<number>((r) => {
+      done = () => r(0);
+    });
+    const t0 = Date.now();
+    const handler = makeStopHandler({
+      finish: async () => {
+        await finish();
+        events.push("written");
+      },
+      waitMs,
+      exit: (code) => {
+        events.push(`exit ${code}`);
+        done();
+      },
+      isStopping: () => stopping,
+      markStopping: () => {
+        stopping = true;
+      },
+      beforeExit: () => {},
+    });
+    return { events, handler, exited, elapsed: () => Date.now() - t0 };
+  }
+
+  test("a SIGTERM-stopped runner waits for a slow ledger write, then exits 143", async () => {
+    const s = stopWith(() => Bun.sleep(300), 5_000);
+    s.handler("SIGTERM");
+    await s.exited;
+    expect(s.events).toEqual(["written", "exit 143"]);
+  });
+
+  test("a ledger write that never answers does not hold the exit past the limit", async () => {
+    const s = stopWith(() => new Promise<void>(() => {}), 200);
+    s.handler("SIGINT");
+    await s.exited;
+    expect(s.events).toEqual(["exit 130"]);
+    expect(s.elapsed()).toBeLessThan(2_000);
+  });
+
+  test("a ledger write that fails still exits", async () => {
+    const s = stopWith(() => Promise.reject(new Error("db down")), 5_000);
+    s.handler("SIGTERM");
+    await s.exited;
+    expect(s.events).toEqual(["exit 143"]);
+  });
+
+  test("a job that throws has its error's first line as the run's summary", async () => {
+    const job = writeJob(
+      root,
+      "boom.ts",
+      `export const config = { schedule: "manual", enabled: true, timeout: 30 };
+export default async function run() {
+  throw new Error("upstream said no\\nsecond line of detail");
+}
+`,
+    );
+    expect(spawnRunner(root, job).code).toBe(1);
+    const db = new Database(join(root, ".cronfish", "db.sqlite"));
+    try {
+      expect(
+        db.query("SELECT status, result_summary FROM cron_invocations").get(),
+      ).toEqual({ status: "fail", result_summary: "upstream said no" });
+    } finally {
+      db.close();
+    }
+  }, 15_000);
+
+  test("errorSummary cuts a long first line to the summary limit", () => {
+    expect(errorSummary(new Error("x".repeat(500)))).toHaveLength(MAX_SUMMARY);
+    expect(errorSummary("plain string thrown")).toBe("plain string thrown");
+    expect(errorSummary(new Error(""))).toBe("job threw an error");
+  });
+
+  // The runner is killed with SIGKILL while its job hangs. The daemon's sweep
+  // then kills the job's group, closes the row, and the next run starts.
+  test.each([["with", true], ["without", false]] as const)(
+    "SIGKILLed runner, job hangs, %s concurrency: the sweep frees the job and the next run starts",
+    async (_name, withLock) => {
+      const flag = join(root, "second-run");
+      const job = writeJob(
+        root,
+        "hang.ts",
+        `import { existsSync } from "node:fs";
+export const config = { schedule: "manual", enabled: true, timeout: 600${withLock ? ', concurrency: "skip"' : ""} };
+export default async function run() {
+  if (existsSync(${JSON.stringify(flag)})) return { summary: "second run", ok: true };
+  await new Promise((r) => setTimeout(r, 120_000));
+}
+`,
+      );
+      const proc = Bun.spawn(["bun", RUNNER, job], {
+        stdout: "ignore",
+        stderr: "ignore",
+        cwd: root,
+        env: { ...process.env, CRONFISH_CONSUMER_ROOT: root },
+      });
+      const logs = join(root, ".cronfish", "logs", "hang-ts");
+      const recordFile = (): string | undefined =>
+        existsSync(logs) ? readdirSync(logs).find((f) => f.endsWith(".group")) : undefined;
+      let pgid = 0;
+      try {
+        const deadline = Date.now() + 15_000;
+        while (!recordFile() && Date.now() < deadline) await Bun.sleep(50);
+        expect(recordFile()).toBeDefined();
+        pgid = readGroupRecord(join(logs, recordFile()!))!.pgid;
+        proc.kill("SIGKILL");
+        await proc.exited;
+        expect(isGroupAlive(pgid)).toBe(true); // the job outlived its runner
+        if (withLock) expect(lockIsFree(lockPath(root, "hang-ts"))).toBe(false);
+
+        const store = await openStore(root);
+        try {
+          const swept = await reconcileOrphanedRuns(store, {
+            now: new Date(Date.now() + 2 * 3_600_000),
+            killGraceMs: 300,
+            log: () => {},
+          });
+          expect(swept).toBe(1);
+          expect(await store.listRunningInvocations()).toEqual([]);
+        } finally {
+          await store.close();
+        }
+        expect(isGroupAlive(pgid)).toBe(false);
+        if (withLock) expect(lockIsFree(lockPath(root, "hang-ts"))).toBe(true);
+
+        writeFileSync(flag, "");
+        const second = spawnRunner(root, job);
+        expect(second.code).toBe(0);
+        expect(second.out + second.err).not.toContain("skipping");
+        const db = new Database(join(root, ".cronfish", "db.sqlite"));
+        try {
+          expect(
+            db.query("SELECT status, result_summary FROM cron_invocations ORDER BY id").all(),
+          ).toEqual([
+            { status: "crashed", result_summary: null },
+            { status: "ok", result_summary: "second run" },
+          ]);
+        } finally {
+          db.close();
+        }
+      } finally {
+        if (pgid) {
+          try {
+            process.kill(-pgid, "SIGKILL");
+          } catch {}
+        }
+      }
+    },
+    40_000,
+  );
 });
