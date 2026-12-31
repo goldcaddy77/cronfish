@@ -1174,6 +1174,144 @@ export default async function run() {
     expect(errorSummary(new Error(""))).toBe("job threw an error");
   });
 
+  // A runner stopped by SIGTERM: what the row says right after, and after the
+  // sweep runs at a time past the run's timeout.
+  async function sigtermRunner(
+    name: string,
+    jobBody: string,
+    ready: (logs: string) => boolean,
+    needsGroup = true,
+  ) {
+    const job = writeJob(root, name, jobBody);
+    const slug = name.replace(".", "-");
+    const proc = Bun.spawn(["bun", RUNNER, job], {
+      stdout: "ignore",
+      stderr: "ignore",
+      cwd: root,
+      env: { ...process.env, CRONFISH_CONSUMER_ROOT: root },
+    });
+    const logs = join(root, ".cronfish", "logs", slug);
+    const groupPgid = (): number => {
+      const rec = existsSync(logs) ? readdirSync(logs).find((f) => f.endsWith(".group")) : undefined;
+      // The record is written non-atomically: a half-written file reads as null.
+      return (rec ? readGroupRecord(join(logs, rec))?.pgid : undefined) ?? 0;
+    };
+    let pgid = 0;
+    try {
+      const deadline = Date.now() + 15_000;
+      while (!(ready(logs) && (!needsGroup || groupPgid() > 0)) && Date.now() < deadline) {
+        await Bun.sleep(50);
+      }
+      expect(ready(logs)).toBe(true);
+      pgid = groupPgid();
+      proc.kill("SIGTERM");
+      expect(await proc.exited).toBe(143);
+    } catch (e) {
+      proc.kill("SIGKILL");
+      const leaked = groupPgid();
+      if (leaked > 0) {
+        try {
+          process.kill(-leaked, "SIGKILL");
+        } catch {}
+      }
+      throw e;
+    }
+    const rows = (): unknown[] => {
+      const db = new Database(join(root, ".cronfish", "db.sqlite"));
+      try {
+        return db.query("SELECT status, exit_code, result_summary FROM cron_invocations").all();
+      } finally {
+        db.close();
+      }
+    };
+    const sweep = async (): Promise<number> => {
+      const store = await openStore(root);
+      try {
+        return await reconcileOrphanedRuns(store, {
+          now: new Date(Date.now() + 2 * 3_600_000),
+          killGraceMs: 300,
+          log: () => {},
+        });
+      } finally {
+        await store.close();
+      }
+    };
+    return { pgid, rows, sweep };
+  }
+
+  const hasGroupRecord = (logs: string): boolean =>
+    existsSync(logs) && readdirSync(logs).some((f) => f.endsWith(".group"));
+
+  test("SIGTERM on a runner whose job hangs leaves the row running; the sweep kills the group and closes it", async () => {
+    const r = await sigtermRunner(
+      "stopped-hang.ts",
+      `export const config = { schedule: "manual", enabled: true, timeout: 600 };
+export default async function run() {
+  await new Promise((r) => setTimeout(r, 120_000));
+}
+`,
+      hasGroupRecord,
+    );
+    try {
+      expect(isGroupAlive(r.pgid)).toBe(true);
+      expect(r.rows()).toEqual([{ status: "running", exit_code: null, result_summary: null }]);
+      expect(await r.sweep()).toBe(1);
+      expect(isGroupAlive(r.pgid)).toBe(false);
+      expect(r.rows()).toEqual([{ status: "crashed", exit_code: null, result_summary: null }]);
+    } finally {
+      try {
+        process.kill(-r.pgid, "SIGKILL");
+      } catch {}
+    }
+  }, 40_000);
+
+  test("SIGTERM on a runner whose job then finishes: the sweep records the job's real result", async () => {
+    const r = await sigtermRunner(
+      "stopped-finish.ts",
+      `import { existsSync } from "node:fs";
+export const config = { schedule: "manual", enabled: true, timeout: 600 };
+export default async function run() {
+  // Waits for the test's flag file (written once the runner is stopped); 20s is the fallback.
+  const flag = ${JSON.stringify(join(root, "stopped-finish-go"))};
+  const end = Date.now() + 20_000;
+  while (!existsSync(flag) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  return { summary: "finished without its runner", ok: true };
+}
+`,
+      hasGroupRecord,
+    );
+    try {
+      expect(r.rows()).toEqual([{ status: "running", exit_code: null, result_summary: null }]);
+      writeFileSync(join(root, "stopped-finish-go"), "");
+      const end = Date.now() + 15_000;
+      while (isGroupAlive(r.pgid) && Date.now() < end) await Bun.sleep(50);
+      expect(isGroupAlive(r.pgid)).toBe(false);
+      expect(await r.sweep()).toBe(1);
+      expect(r.rows()).toEqual([
+        { status: "ok", exit_code: null, result_summary: "finished without its runner" },
+      ]);
+    } finally {
+      try {
+        process.kill(-r.pgid, "SIGKILL");
+      } catch {}
+    }
+  }, 40_000);
+
+  test("SIGTERM on a runner with no live job still records crashed", async () => {
+    // The job failed and the runner waits to retry: no job group is alive.
+    const r = await sigtermRunner(
+      "stopped-idle.ts",
+      `export const config = { schedule: "manual", enabled: true, timeout: 600, retries: 1 };
+export default async function run() {
+  throw new Error("first attempt fails");
+}
+`,
+      (logs) => latestLog(root, "stopped-idle-ts").includes("retry 1/1") && existsSync(logs),
+      false,
+    );
+    expect(r.rows()).toEqual([{ status: "crashed", exit_code: 143, result_summary: null }]);
+  }, 40_000);
+
   // The runner is killed with SIGKILL while its job hangs. The daemon's sweep
   // then kills the job's group, closes the row, and the next run starts.
   test.each([["with", true], ["without", false]] as const)(

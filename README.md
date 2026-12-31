@@ -617,7 +617,10 @@ process is never signalled.
 The row is then closed with the result in the run's log from its last attempt, when the log holds a
 valid result line, and as `crashed` otherwise. If a runner finishes after its row was marked, its real
 result replaces `crashed`; a row that already finished is never rewritten. A runner stopped by SIGTERM
-waits up to 3 seconds for its ledger write before it exits. After a timeout the runner sends SIGKILL to
+or SIGINT while its job's group is alive leaves the row `running` and exits, so the sweep above kills
+the job at its timeout or records the result it logged, and the `concurrency` lock stays held until the
+group exits. With no live job group it records `crashed`, waiting up to 3 seconds for that ledger write
+before it exits. After a timeout the runner sends SIGKILL to
 whatever is left of the job's group, so a grandchild that ignores SIGTERM does not outlive the run.
 The daemon logs one line with the count when it repairs anything, and nothing otherwise.
 

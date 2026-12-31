@@ -768,8 +768,6 @@ export function makeRunnerSpawn(consumerRoot: string): SpawnFn {
     });
     // The runner outlives the daemon on purpose; do not let its handle hold the
     // daemon's event loop open when the daemon shuts down.
-    // The runner outlives the daemon on purpose; do not let its handle hold the
-    // daemon's event loop open when the daemon shuts down.
     proc.unref();
     children.add(proc.pid);
     console.error(

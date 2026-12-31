@@ -301,7 +301,7 @@ describe("sweep of an orphan's process group and log", () => {
     expect(await status(id)).toBe("closed");
   });
 
-  test("never signals a leader-less foreign group (stale start, other boot, no start)", async () => {
+  test("never signals a leader-less foreign group (other boot, no start)", async () => {
     // A group whose leader has exited while a member lives on.
     const stranger = Bun.spawn(["sh", "-c", "sleep 60 &"], {
       stdout: "ignore",
