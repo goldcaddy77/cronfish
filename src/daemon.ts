@@ -763,7 +763,6 @@ export function makeRunnerSpawn(consumerRoot: string): SpawnFn {
       env,
       stdout: "inherit",
       stderr: "inherit",
-      // @ts-expect-error — Bun supports detached on spawn options
       detached: true,
     });
     // The runner outlives the daemon on purpose; do not let its handle hold the

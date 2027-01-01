@@ -78,20 +78,6 @@ function nextRunIso(
   }
 }
 
-interface InvocationRow {
-  id: number;
-  job_id: number;
-  started_at: string;
-  finished_at: string | null;
-  status: string;
-  exit_code: number | null;
-  trigger: string;
-  log_path: string;
-  result_summary: string | null;
-  result_ok: number | null;
-  result_json: string | null;
-  result_truncated: number;
-}
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -125,7 +111,7 @@ function json(body: unknown, init?: ResponseInit): Response {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
-      ...(init?.headers ?? {}),
+      ...(init?.headers),
     },
   });
 }

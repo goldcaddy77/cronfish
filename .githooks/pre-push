@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuses the push when the merge check fails. Enabled by `bun install`
+# (the "prepare" script sets core.hooksPath to .githooks).
+exec bun run check

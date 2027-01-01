@@ -163,7 +163,7 @@ describe("runWatchdog (integration)", () => {
     // Successful run 30 minutes ago — well past grace.
     const lastOk = new Date(Date.now() - 30 * 60 * 1000).toISOString();
     store
-      .rawHandleForTests()
+      .rawHandleForTests!()
       .prepare(
         "UPDATE cron_invocations SET started_at = $s, finished_at = $s, status = 'ok', exit_code = 0 WHERE id = $id",
       )

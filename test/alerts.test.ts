@@ -53,7 +53,7 @@ describe("buildSlackBlocks", () => {
     expect(blocks[1]!.type).toBe("context");
     expect(blocks[2]!.type).toBe("section");
     expect(blocks[3]!.type).toBe("actions");
-    const header = blocks[0] as { text: { text: string } };
+    const header = blocks[0] as unknown as { text: { text: string } };
     expect(header.text.text).toContain("FAIL");
     expect(header.text.text).toContain("test-job");
   });

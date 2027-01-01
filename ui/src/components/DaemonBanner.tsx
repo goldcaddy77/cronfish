@@ -22,7 +22,7 @@ export function DaemonBanner(): React.ReactElement | null {
   useEffect(() => {
     const t = setInterval(refresh, 10_000);
     return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!data) return null;

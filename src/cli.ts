@@ -50,7 +50,7 @@ import {
   installDaemon,
   uninstallDaemon,
 } from "./platform/daemon-launchd.ts";
-import { loadState, rememberPrefix } from "./state.ts";
+import { rememberPrefix } from "./state.ts";
 import {
   openStore,
   storeDefinitelyAbsent,
