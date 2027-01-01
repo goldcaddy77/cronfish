@@ -208,7 +208,7 @@ describe("openStore pragmas [sqlite]", () => {
     const root = mkdtempSync(join(tmpdir(), "cronfish-db-"));
     try {
       const store = await openStore(root);
-      const row = store.rawHandleForTests().query("PRAGMA busy_timeout").get() as {
+      const row = store.rawHandleForTests!().query("PRAGMA busy_timeout").get() as {
         timeout: number;
       };
       expect(row.timeout).toBe(5000);

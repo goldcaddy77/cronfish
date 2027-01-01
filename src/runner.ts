@@ -115,7 +115,10 @@ function locksJobDir(slug: string): string {
   return dir;
 }
 
-function logPathFor(slug: string, invocationId: number | "preinit"): string {
+function logPathFor(
+  slug: string,
+  invocationId: number | "preinit" | `preinit-${string}`,
+): string {
   return join(logsJobDir(slug), `${invocationId}.log`);
 }
 
@@ -323,7 +326,6 @@ export async function runSpawn(
     // A spec env is the child's whole env (claude children get theirs from
     // mergeChildEnv, which already holds the host env minus hidden keys).
     env: spec.env,
-    // @ts-expect-error — Bun supports detached on spawn options
     detached: true,
   });
   liveChildPgid = proc.pid;

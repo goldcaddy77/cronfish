@@ -849,7 +849,6 @@ describe("daemon restart — runs survive in their own group", () => {
     const fake = Bun.spawn(["bun", "-e", code], {
       stdout: "ignore",
       stderr: "ignore",
-      // @ts-expect-error — Bun supports detached on spawn options
       detached: true,
     });
     const logs = join(root, ".cronfish", "logs", `${slug}-ts`);

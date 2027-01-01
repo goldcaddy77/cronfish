@@ -122,7 +122,7 @@ describe.each(BACKENDS)("boot reconcile [%s]", (_name, factory) => {
     const id = await seedRunning("late-md", ago(2 * HOUR_MS));
     await reconcileOrphanedRuns(store, { log });
     expect((await fields(id)).status).toBe("crashed");
-    await store.finishInvocation(id, "ok", 0, { summary: "done", ok: true });
+    await store.finishInvocation(id, "ok", 0, { summary: "done", ok: true, json: null, truncated: false });
     const row = await fields(id);
     expect(row.status).toBe("ok");
     expect(row.exit_code).toBe(0);
@@ -262,7 +262,6 @@ describe("sweep of an orphan's process group and log", () => {
     const p = Bun.spawn(["sleep", "60"], {
       stdout: "ignore",
       stderr: "ignore",
-      // @ts-expect-error — Bun supports detached on spawn options
       detached: true,
     });
     sleepers.push(p);
@@ -306,7 +305,6 @@ describe("sweep of an orphan's process group and log", () => {
     const stranger = Bun.spawn(["sh", "-c", "sleep 60 &"], {
       stdout: "ignore",
       stderr: "ignore",
-      // @ts-expect-error — Bun supports detached on spawn options
       detached: true,
     });
     sleepers.push(stranger);

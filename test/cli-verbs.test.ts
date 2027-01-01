@@ -446,7 +446,7 @@ export default async function run() {}
       startedAt: new Date().toISOString(),
       version: "test",
     });
-    store.rawHandleForTests().prepare(
+    store.rawHandleForTests!().prepare(
       "UPDATE cron_daemon_heartbeat SET last_tick_at = $t",
     ).run({
       $t: new Date(Date.now() - 60_000).toISOString(),

@@ -14,7 +14,7 @@ import {
   safeNotify,
   type AlertPayload,
 } from "./alerts/index.ts";
-import { chooseAdapterName, buildUiUrl } from "./alerts/dispatch.ts";
+import { chooseAdapterName } from "./alerts/dispatch.ts";
 import { openStore, type CronStore } from "./store/index.ts";
 import { discoverJobs } from "./jobs.ts";
 import {

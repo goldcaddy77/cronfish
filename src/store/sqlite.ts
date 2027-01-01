@@ -542,7 +542,7 @@ export class SqliteStore implements CronStore {
         if (opts.dryRun) {
           const count = (
             sql: string,
-            params: Record<string, unknown>,
+            params: Record<string, string | number>,
           ): number => (this.#db.query(sql).get(params) as { n: number }).n;
           report.missedAlerts += count(Q.SQLITE_PRUNE_COUNT_MISSED, p);
           report.runRequests += count(Q.SQLITE_PRUNE_COUNT_RUN_REQUESTS, p);
@@ -562,8 +562,8 @@ export class SqliteStore implements CronStore {
     // an event-loop yield between them (POS-1114). Every step is idempotent,
     // so a prune cut short (crash, shutdown) just resumes on the next run.
     const targets: {
-      p: Record<string, unknown>;
-      pInv: Record<string, unknown>;
+      p: Record<string, string | number>;
+      pInv: Record<string, string | number>;
     }[] = [];
     work();
     if (opts.dryRun) return report;

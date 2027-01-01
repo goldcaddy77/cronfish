@@ -82,7 +82,7 @@ export function useFetch<T>(path: string, deps: unknown[] = []): FetchState<T> {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     let alive = true;
     setLoading(true);

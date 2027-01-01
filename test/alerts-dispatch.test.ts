@@ -169,7 +169,7 @@ describe("dispatchAlert", () => {
     process.env.TEST_HOOK = "https://hooks.example/x";
     const origFetch = globalThis.fetch;
     globalThis.fetch = (async () =>
-      new Response("ok", { status: 200 })) as typeof fetch;
+      new Response("ok", { status: 200 })) as unknown as typeof fetch;
     try {
       const outcome = await dispatchAlert({
         job: fakeJob(),
@@ -200,7 +200,7 @@ describe("dispatchAlert", () => {
     const origFetch = globalThis.fetch;
     const origErr = console.error;
     globalThis.fetch = (async () =>
-      new Response("boom", { status: 500 })) as typeof fetch;
+      new Response("boom", { status: 500 })) as unknown as typeof fetch;
     console.error = () => {};
     try {
       const outcome = await dispatchAlert({
@@ -255,7 +255,7 @@ describe("ledger v4 alert columns", () => {
   test("migration adds alert_status + alert_error columns", async () => {
     const store = await openStore(root);
     const cols = store
-      .rawHandleForTests()
+      .rawHandleForTests!()
       .query("PRAGMA table_info(cron_invocations)")
       .all() as {
       name: string;
@@ -282,7 +282,7 @@ describe("ledger v4 alert columns", () => {
     await store.setInvocationAlert(secondId, "recovered", null);
 
     const rows = store
-      .rawHandleForTests()
+      .rawHandleForTests!()
       .query(
         "SELECT id, alert_status, alert_error FROM cron_invocations ORDER BY id",
       )

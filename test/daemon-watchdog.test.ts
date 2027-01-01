@@ -37,7 +37,7 @@ async function seedOverdueJob(): Promise<void> {
   const inv = await store.startInvocation(jobId, "schedule", "/log/1");
   const lastOk = minutesAgo(30).toISOString();
   store
-    .rawHandleForTests()
+    .rawHandleForTests!()
     .prepare(
       "UPDATE cron_invocations SET started_at = $s, finished_at = $s, status = 'ok', exit_code = 0 WHERE id = $id",
     )

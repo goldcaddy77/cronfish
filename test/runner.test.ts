@@ -628,7 +628,7 @@ export default async function run() {
     expect(r.code).toBe(0);
 
     const store = await openStore(root);
-    const db = store.rawHandleForTests();
+    const db = store.rawHandleForTests!();
     const req = (await store.getRunRequest(reqId))!;
     expect(req.invocation_id).not.toBeNull();
     const inv = db
@@ -728,7 +728,7 @@ exit ${code}
     const r = spawnRunner(root, job, { CRONFISH_TRIGGER: "manual" });
     const store = await openStore(root);
     const inv = store
-      .rawHandleForTests()
+      .rawHandleForTests!()
       .query(
         `SELECT i.status, i.exit_code, i.result_ok, i.result_summary, j.last_status
            FROM cron_invocations i JOIN cron_jobs j ON j.id = i.job_id
@@ -848,7 +848,7 @@ echo recovered
     expect(r.code).toBe(0);
     const store = await openStore(root);
     const inv = store
-      .rawHandleForTests()
+      .rawHandleForTests!()
       .query(
         "SELECT status, result_summary FROM cron_invocations ORDER BY id DESC LIMIT 1",
       )

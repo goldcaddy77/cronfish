@@ -17,7 +17,10 @@
   },
   "scripts": {
     "test": "bun test",
-    "build:ui": "cd ui && bun install && bun run build"
+    "build:ui": "cd ui && bun install && bun run build",
+    "check:static": "bun --check && oxlint",
+    "check": "bun run check:static && bun test",
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },
   "files": [
     "src",
@@ -57,5 +60,9 @@
     "@goldcaddy77/broker": {
       "optional": true
     }
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "oxlint": "1.100.0"
   }
 }
