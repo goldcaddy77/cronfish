@@ -1,3 +1,10 @@
+## [0.24.4](https://github.com/goldcaddy77/cronfish/compare/v0.24.3...v0.24.4) (2027-01-01)
+
+
+### Bug Fixes
+
+* **cli:** sync leaves log pruning to a live daemon (POS-3471) ([#51](https://github.com/goldcaddy77/cronfish/issues/51)) ([a4263cb](https://github.com/goldcaddy77/cronfish/commit/a4263cb7552d63ef6c4151ce570fbed6680a6fb2))
+
 ## [0.24.3](https://github.com/goldcaddy77/cronfish/compare/v0.24.2...v0.24.3) (2026-12-31)
 
 
