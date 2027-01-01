@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -460,6 +461,63 @@ export default async function run() {}
     expect(r.out).toContain("daemon plist installed but heartbeat NOT fresh");
     expect(r.out).not.toContain("bootstrap hello-md");
     expect(listPlists(ctx)).not.toContain("com.test.cronfish.hello-md.plist");
+  });
+
+  // Retention of one day, a 40-day-old log file and a 40-day-old ledger row
+  // for the job. Returns the paths/ids the assertions need.
+  async function seedOldHistory(): Promise<{ log: string; slug: string }> {
+    writeJob(ctx, "hello.md", MD_ENABLED);
+    // First sync (no retention, no daemon) creates the job's ledger row.
+    runCli(ctx, ["sync"]);
+    setPrefix(ctx, "com.test.cronfish");
+    writeFileSync(
+      join(ctx.root, ".cronfish.json"),
+      JSON.stringify({
+        bundle_prefix: "com.test.cronfish",
+        retention: { max_age_days: 1 },
+      }),
+    );
+    const logDir = join(ctx.root, ".cronfish", "logs", "hello-md");
+    mkdirSync(logDir, { recursive: true });
+    const log = join(logDir, "old.log");
+    writeFileSync(log, "old");
+    const old = new Date(Date.now() - 40 * 86_400_000);
+    utimesSync(log, old, old);
+    const store = await openStore(ctx.root);
+    store.rawHandleForTests!().prepare(
+      `INSERT INTO cron_invocations (job_id, started_at, status, trigger, log_path)
+       SELECT id, $t, 'ok', 'schedule', '/tmp/x.log' FROM cron_jobs WHERE slug = 'hello-md'`,
+    ).run({ $t: old.toISOString() });
+    await store.close();
+    return { log, slug: "hello-md" };
+  }
+
+  async function invocationCount(): Promise<number> {
+    const store = await openStore(ctx.root);
+    const row = store.rawHandleForTests!().prepare(
+      "SELECT COUNT(*) AS n FROM cron_invocations",
+    ).get() as { n: number };
+    await store.close();
+    return row.n;
+  }
+
+  test("sync with a live daemon leaves old logs and ledger rows to the daemon", async () => {
+    const { log } = await seedOldHistory();
+    await seedLiveHeartbeat(ctx);
+    const r = runCli(ctx, ["sync"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("the daemon prunes logs and ledger rows");
+    expect(existsSync(log)).toBe(true);
+    expect(await invocationCount()).toBe(1);
+  });
+
+  test("sync without a live daemon still prunes old logs and ledger rows", async () => {
+    const { log } = await seedOldHistory();
+    const r = runCli(ctx, ["sync"]);
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("the daemon prunes");
+    expect(existsSync(log)).toBe(false);
+    expect(await invocationCount()).toBe(0);
   });
 
   test("watchdog with a live daemon defers to in-daemon detection and exits 0", async () => {

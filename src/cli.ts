@@ -507,8 +507,14 @@ async function cmdSync(): Promise<void> {
 
   // Auto-prune logs + ledger rows — opt-in. Only runs when retention is
   // configured, so an unconfigured repo never silently loses history on sync.
-  // Failure-safe.
-  if (CONFIG.retention) {
+  // Failure-safe. A live daemon already prunes in the background (daily, off
+  // the tick), so sync leaves it to the daemon: walking every log file here
+  // made a deploy wait minutes on a large log tree.
+  if (CONFIG.retention && daemonHb) {
+    console.log(
+      `[cronfish] daemon LIVE — the daemon prunes logs and ledger rows on its own schedule; skipping prune (\`cronfish prune\` runs it now)`,
+    );
+  } else if (CONFIG.retention) {
     try {
       const { global, perSlug } = retentionToPruneInput();
       const report = pruneLogs({
