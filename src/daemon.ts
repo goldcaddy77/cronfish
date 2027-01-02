@@ -22,8 +22,8 @@ import {
   statSync,
   writeFileSync,
   writeSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   openStore,
   type CronStore,
@@ -32,23 +32,23 @@ import {
   type InvocationTrigger,
   type JobSyncStateRow,
   type RunningInvocationRow,
-} from "./store/index.ts";
-import { loadJob, slugFromPath, walkJobFiles } from "./jobs.ts";
-import { maxRunMs } from "./runner.ts";
-import { parseLastResult } from "./result.ts";
+} from './store/index.ts';
+import { loadJob, slugFromPath, walkJobFiles } from './jobs.ts';
+import { maxRunMs } from './runner.ts';
+import { parseLastResult } from './result.ts';
 import {
   groupRecordPath,
   killRunGroup,
   readGroupRecord,
   removeGroupRecord,
   runnerIsAlive,
-} from "./run-group.ts";
-import { loadRetention } from "./config.ts";
-import { ledgerPruneTotal, pruneLogsAsync } from "./prune.ts";
-import { computeNextRun } from "./next-run.ts";
-import { DEFAULT_GRACE_SECONDS, writeSentinel } from "./oneTime.ts";
-import { runWatchdog, type WatchdogDecision } from "./watchdog.ts";
-import pkg from "../package.json" with { type: "json" };
+} from './run-group.ts';
+import { loadRetention } from './config.ts';
+import { ledgerPruneTotal, pruneLogsAsync } from './prune.ts';
+import { computeNextRun } from './next-run.ts';
+import { DEFAULT_GRACE_SECONDS, writeSentinel } from './oneTime.ts';
+import { runWatchdog, type WatchdogDecision } from './watchdog.ts';
+import pkg from '../package.json' with { type: 'json' };
 
 // A due job older than this at dispatch time is a post-downtime catch-up run
 // (trigger='catchup'), not a normally-scheduled one. Missed occurrences
@@ -160,7 +160,7 @@ function flagBadJob(ctx: DaemonCtx, slug: string, reason: string): void {
     ` edited, and \`cronfish sync\` clears this once it parses`;
   warn(ctx, `sync ${slug}: ${detail}`);
   try {
-    writeSentinel(ctx.cronDir, slug, detail, "sync");
+    writeSentinel(ctx.cronDir, slug, detail, 'sync');
   } catch {}
 }
 
@@ -188,7 +188,7 @@ async function syncFiles(ctx: DaemonCtx, now: Date): Promise<void> {
   } catch (e) {
     warn(
       ctx,
-      `job scan failed — skipping file sync this tick (nothing marked deleted): ${(e as Error).message}`,
+      `job scan failed — skipping file sync this tick (nothing marked deleted): ${(e as Error).message}`
     );
     return;
   }
@@ -216,14 +216,13 @@ async function syncFiles(ctx: DaemonCtx, now: Date): Promise<void> {
     // write was lost: an active non-manual row must never sit at NULL.
     // Parked rows (unparseable schedule) are excluded — re-trying them every
     // tick is 1 Hz log spam; only a file edit un-parks.
-    const changed =
-      !prev || prev.file_mtime !== mtimeIso || prev.file_size !== sizeBytes;
+    const changed = !prev || prev.file_mtime !== mtimeIso || prev.file_size !== sizeBytes;
     const unscheduled =
       !!prev &&
-      prev.state === "active" &&
+      prev.state === 'active' &&
       prev.next_run_at === null &&
-      prev.schedule_kind !== "manual" &&
-      prev.schedule_kind !== "once" &&
+      prev.schedule_kind !== 'manual' &&
+      prev.schedule_kind !== 'once' &&
       !parked.has(prev.id);
     // A once row at NULL whose file is still on disk and that THIS process
     // did not successfully spawn is a lost dispatch (crash between the
@@ -232,8 +231,8 @@ async function syncFiles(ctx: DaemonCtx, now: Date): Promise<void> {
     // runner's executed_at stamp changes the file → `changed` path.
     const onceUnscheduled =
       !!prev &&
-      prev.state === "active" &&
-      prev.schedule_kind === "once" &&
+      prev.state === 'active' &&
+      prev.schedule_kind === 'once' &&
       prev.next_run_at === null &&
       !parked.has(prev.id) &&
       !dispatchedOnce.has(prev.id);
@@ -260,12 +259,12 @@ async function syncFiles(ctx: DaemonCtx, now: Date): Promise<void> {
             ? computeNextRun(
                 meta.schedule,
                 prev?.last_run_at ? new Date(prev.last_run_at) : null,
-                now,
+                now
               )
             : null;
         }
         await ctx.store.setJobNextRun(jobId, next ? next.toISOString() : null);
-      } else if (prev!.schedule_kind === "once") {
+      } else if (prev!.schedule_kind === 'once') {
         await repairLostOnce(ctx, prev!, path, slug, now);
       } else {
         // unscheduled: recompute from the stored schedule, no re-parse.
@@ -273,7 +272,7 @@ async function syncFiles(ctx: DaemonCtx, now: Date): Promise<void> {
           const next = computeNextRun(
             prev!.schedule,
             prev!.last_run_at ? new Date(prev!.last_run_at) : null,
-            now,
+            now
           );
           await ctx.store.setJobNextRun(prev!.id, next ? next.toISOString() : null);
         } catch (e) {
@@ -308,7 +307,7 @@ async function repairLostOnce(
   prev: JobSyncStateRow,
   path: string,
   slug: string,
-  now: Date,
+  now: Date
 ): Promise<void> {
   const parked = parkedMap(ctx);
   try {
@@ -316,7 +315,7 @@ async function repairLostOnce(
     if (meta.executedAt || !meta.enabled || meta.runAtMs === undefined) {
       // Executed/disabled with an unchanged file — nothing to restore; park
       // so we stop re-parsing every tick.
-      parked.set(prev.id, "one-time job has nothing to restore");
+      parked.set(prev.id, 'one-time job has nothing to restore');
       return;
     }
     const graceMs = (meta.graceSeconds ?? DEFAULT_GRACE_SECONDS) * 1_000;
@@ -324,25 +323,22 @@ async function repairLostOnce(
     if (now.getTime() > meta.runAtMs + graceMs) {
       const reason = `one-time dispatch lost (daemon crash or spawn failure) and run_at ${runAtIso} + grace already passed — job will NOT run`;
       try {
-        writeSentinel(ctx.cronDir, slug, reason, "sync");
+        writeSentinel(ctx.cronDir, slug, reason, 'sync');
       } catch {}
       parked.set(prev.id, reason);
-      warn(
-        ctx,
-        `sync ${slug}: ${reason} — sentinel written, parked until the file is edited`,
-      );
+      warn(ctx, `sync ${slug}: ${reason} — sentinel written, parked until the file is edited`);
       return;
     }
     await ctx.store.setJobNextRun(prev.id, runAtIso);
     warn(
       ctx,
-      `sync ${slug}: lost one-time dispatch — next_run_at restored to ${runAtIso} for retry`,
+      `sync ${slug}: lost one-time dispatch — next_run_at restored to ${runAtIso} for retry`
     );
   } catch (e) {
     parked.set(prev.id, (e as Error).message);
     warn(
       ctx,
-      `sync ${slug}: once-repair failed: ${(e as Error).message} — parked until the file is edited`,
+      `sync ${slug}: once-repair failed: ${(e as Error).message} — parked until the file is edited`
     );
   }
 }
@@ -374,7 +370,7 @@ async function dispatchDue(ctx: DaemonCtx, now: Date): Promise<void> {
     // any NULLed-but-never-spawned one-shot from its file's run_at.
     let nextIso: string | null = null;
     let scheduleErr: string | null = null;
-    if (job.schedule_kind === "once") {
+    if (job.schedule_kind === 'once') {
       // One-shot: never recurs. NULL immediately so it can never
       // re-dispatch; the runner owns executed_at stamping + archival.
       nextIso = null;
@@ -395,19 +391,13 @@ async function dispatchDue(ctx: DaemonCtx, now: Date): Promise<void> {
       // DB error ≠ schedule error: leave next_run_at untouched and do NOT
       // spawn — the row stays due and the next tick retries the whole step.
       // (Spawning here with the advance unrecorded would double-run.)
-      warn(
-        ctx,
-        `advance ${job.slug}: DB error, retrying next tick: ${(e as Error).message}`,
-      );
+      warn(ctx, `advance ${job.slug}: DB error, retrying next tick: ${(e as Error).message}`);
       continue;
     }
     if (scheduleErr) {
       if (!parked.has(job.id)) {
         parked.set(job.id, scheduleErr);
-        warn(
-          ctx,
-          `advance ${job.slug}: ${scheduleErr} — parked until the file is edited`,
-        );
+        warn(ctx, `advance ${job.slug}: ${scheduleErr} — parked until the file is edited`);
       }
     }
     try {
@@ -418,25 +408,22 @@ async function dispatchDue(ctx: DaemonCtx, now: Date): Promise<void> {
       // Tolerant parse: next_run_at should be ISO, but a hand-written
       // `YYYY-MM-DD HH:MM:SS` must not break trigger classification.
       const scheduledForMs = Date.parse(job.next_run_at);
-      const overdueMs = Number.isFinite(scheduledForMs)
-        ? now.getTime() - scheduledForMs
-        : 0;
-      const trigger: InvocationTrigger =
-        overdueMs > CATCHUP_GRACE_MS ? "catchup" : "schedule";
+      const overdueMs = Number.isFinite(scheduledForMs) ? now.getTime() - scheduledForMs : 0;
+      const trigger: InvocationTrigger = overdueMs > CATCHUP_GRACE_MS ? 'catchup' : 'schedule';
       ctx.spawn({
         slug: job.slug,
         jobPath: job.file_path,
         trigger,
         scheduledFor: job.next_run_at,
       });
-      if (job.schedule_kind === "once") {
+      if (job.schedule_kind === 'once') {
         // The runner owns this one-shot now — tell the once-repair to leave
         // its next_run_at=NULL alone (flock + executed_at guard re-fires).
         dispatchedOnceSet(ctx).add(job.id);
       }
     } catch (e) {
       warn(ctx, `dispatch ${job.slug}: ${(e as Error).message}`);
-      if (job.schedule_kind === "once") {
+      if (job.schedule_kind === 'once') {
         // A lost spawn must not silently consume the job's ONLY occurrence:
         // put next_run_at back so the next tick retries (mirrors the
         // DB-error path's "row stays due" semantics). The runner's own
@@ -444,14 +431,11 @@ async function dispatchDue(ctx: DaemonCtx, now: Date): Promise<void> {
         // duplicate or late retry harmless.
         try {
           await ctx.store.setJobNextRun(job.id, job.next_run_at);
-          warn(
-            ctx,
-            `dispatch ${job.slug}: one-time next_run_at restored for retry`,
-          );
+          warn(ctx, `dispatch ${job.slug}: one-time next_run_at restored for retry`);
         } catch (e2) {
           warn(
             ctx,
-            `dispatch ${job.slug}: one-time restore failed (once-repair will rescue it): ${(e2 as Error).message}`,
+            `dispatch ${job.slug}: one-time restore failed (once-repair will rescue it): ${(e2 as Error).message}`
           );
         }
       }
@@ -477,8 +461,8 @@ async function jitterColdStartCatchup(ctx: DaemonCtx, now: Date): Promise<void> 
 
   const overdue = (await ctx.store.listDueJobs(now.toISOString())).filter(
     (j) =>
-      (j.schedule_kind === "interval" || j.schedule_kind === "cron") &&
-      now.getTime() - Date.parse(j.next_run_at) > CATCHUP_GRACE_MS,
+      (j.schedule_kind === 'interval' || j.schedule_kind === 'cron') &&
+      now.getTime() - Date.parse(j.next_run_at) > CATCHUP_GRACE_MS
   );
   if (overdue.length <= 1) return; // a lone catch-up isn't a herd
 
@@ -488,19 +472,16 @@ async function jitterColdStartCatchup(ctx: DaemonCtx, now: Date): Promise<void> 
   overdue.sort(
     (a, b) =>
       Date.parse(a.next_run_at) - Date.parse(b.next_run_at) ||
-      (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),
+      (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0)
   );
   const n = overdue.length;
   for (let i = 1; i < n; i++) {
     const delayMs = Math.round((i * STARTUP_JITTER_MS) / n);
-    await ctx.store.setJobNextRun(
-      overdue[i]!.id,
-      new Date(now.getTime() + delayMs).toISOString(),
-    );
+    await ctx.store.setJobNextRun(overdue[i]!.id, new Date(now.getTime() + delayMs).toISOString());
   }
   warn(
     ctx,
-    `cold start (stale/absent heartbeat): staggering ${n} overdue catch-up job(s) over ${Math.round(STARTUP_JITTER_MS / 1000)}s to avoid a thundering herd`,
+    `cold start (stale/absent heartbeat): staggering ${n} overdue catch-up job(s) over ${Math.round(STARTUP_JITTER_MS / 1000)}s to avoid a thundering herd`
   );
 }
 
@@ -511,7 +492,7 @@ async function jitterColdStartCatchup(ctx: DaemonCtx, now: Date): Promise<void> 
 // the top of the first tick and before its heartbeat, so the row we read is
 // always the prior instance's or absent.
 async function isColdStart(ctx: DaemonCtx, now: Date): Promise<boolean> {
-  let hb: Awaited<ReturnType<CronStore["getDaemonHeartbeat"]>>;
+  let hb: Awaited<ReturnType<CronStore['getDaemonHeartbeat']>>;
   try {
     hb = await ctx.store.getDaemonHeartbeat();
   } catch {
@@ -539,17 +520,14 @@ async function drainRunRequests(ctx: DaemonCtx, now: Date): Promise<void> {
         try {
           await ctx.store.expireRunRequest(req.id);
         } catch (e2) {
-          warn(
-            ctx,
-            `run request #${req.id}: expire failed: ${(e2 as Error).message}`,
-          );
+          warn(ctx, `run request #${req.id}: expire failed: ${(e2 as Error).message}`);
         }
         continue;
       }
       ctx.spawn({
         slug: req.slug,
         jobPath: req.file_path,
-        trigger: "manual",
+        trigger: 'manual',
         runRequestId: req.id,
       });
     } catch (e) {
@@ -557,10 +535,7 @@ async function drainRunRequests(ctx: DaemonCtx, now: Date): Promise<void> {
       try {
         await ctx.store.clearRunRequestClaim(req.id);
       } catch (e2) {
-        warn(
-          ctx,
-          `run request #${req.id}: claim release failed: ${(e2 as Error).message}`,
-        );
+        warn(ctx, `run request #${req.id}: claim release failed: ${(e2 as Error).message}`);
       }
     }
   }
@@ -581,10 +556,7 @@ export const MISSED_CHECK_EVERY_TICKS = 60;
 // it may wait on a killed job group, so the loop never awaits it.
 export const SWEEP_EVERY_TICKS = 60;
 
-export async function checkMissedRuns(
-  ctx: DaemonCtx,
-  now: Date,
-): Promise<WatchdogDecision[]> {
+export async function checkMissedRuns(ctx: DaemonCtx, now: Date): Promise<WatchdogDecision[]> {
   const decisions = await runWatchdog({
     consumerRoot: ctx.consumerRoot,
     now,
@@ -592,12 +564,12 @@ export async function checkMissedRuns(
     liveSince: new Date(ctx.startedAt),
   });
   for (const d of decisions) {
-    if (d.outcome === "fired") {
+    if (d.outcome === 'fired') {
       warn(ctx, `missed-run alert fired: ${d.slug} (expected ${d.expected_at})`);
-    } else if (d.outcome === "fire-failed") {
+    } else if (d.outcome === 'fire-failed') {
       warn(
         ctx,
-        `missed-run alert FAILED: ${d.slug}: ${d.error ?? "unknown"} (expected ${d.expected_at})`,
+        `missed-run alert FAILED: ${d.slug}: ${d.error ?? 'unknown'} (expected ${d.expected_at})`
       );
     }
   }
@@ -650,7 +622,7 @@ export async function runHousekeeping(ctx: DaemonCtx, now: Date): Promise<void> 
   if (logs.totalDeleted > 0 || ledgerPruneTotal(ledger) > 0) {
     warn(
       ctx,
-      `housekeeping: pruned ${logs.totalDeleted} log(s), ${ledger.invocations} invocation(s), ${ledger.runRequests} run request(s), ${ledger.missedAlerts} missed alert(s)`,
+      `housekeeping: pruned ${logs.totalDeleted} log(s), ${ledger.invocations} invocation(s), ${ledger.runRequests} run request(s), ${ledger.missedAlerts} missed alert(s)`
     );
   }
 }
@@ -661,7 +633,7 @@ export async function runHousekeeping(ctx: DaemonCtx, now: Date): Promise<void> 
 // runDaemon calls this BEFORE releaseDaemonLock and store.close.
 export async function stopHousekeeping(
   ctx: DaemonCtx,
-  waitMs: number = HOUSEKEEPING_STOP_WAIT_MS,
+  waitMs: number = HOUSEKEEPING_STOP_WAIT_MS
 ): Promise<void> {
   ctx.shutdown?.abort();
   const run = ctx.housekeeping;
@@ -743,7 +715,7 @@ export async function tickOnce(ctx: DaemonCtx, now: Date): Promise<void> {
 // `bun src/runner.ts <abs job path>` with the consumer root + trigger in env.
 // Children are tracked but never awaited; the runner owns its own lifecycle.
 export function makeRunnerSpawn(consumerRoot: string): SpawnFn {
-  const runnerTs = new URL("./runner.ts", import.meta.url).pathname;
+  const runnerTs = new URL('./runner.ts', import.meta.url).pathname;
   const children = new Set<number>();
   return (req) => {
     const env: Record<string, string> = {
@@ -758,20 +730,18 @@ export function makeRunnerSpawn(consumerRoot: string): SpawnFn {
     // Detached: the runner gets its own process group, so a daemon restart
     // (launchd signals the daemon's whole group) leaves it running to time the
     // job and write the result. The job it starts is detached the same way.
-    const proc = Bun.spawn(["bun", runnerTs, req.jobPath], {
+    const proc = Bun.spawn(['bun', runnerTs, req.jobPath], {
       cwd: consumerRoot,
       env,
-      stdout: "inherit",
-      stderr: "inherit",
+      stdout: 'inherit',
+      stderr: 'inherit',
       detached: true,
     });
     // The runner outlives the daemon on purpose; do not let its handle hold the
     // daemon's event loop open when the daemon shuts down.
     proc.unref();
     children.add(proc.pid);
-    console.error(
-      `[daemon] spawn ${req.slug} trigger=${req.trigger} pid=${proc.pid}`,
-    );
+    console.error(`[daemon] spawn ${req.slug} trigger=${req.trigger} pid=${proc.pid}`);
     proc.exited
       .catch(() => {})
       .finally(() => {
@@ -794,7 +764,7 @@ export function makeRunnerSpawn(consumerRoot: string): SpawnFn {
 export const DAEMON_EXCLUSIVE_FRESH_MS = 10_000;
 
 export function daemonLockPath(consumerRoot: string): string {
-  return join(consumerRoot, ".cronfish", "daemon.lock");
+  return join(consumerRoot, '.cronfish', 'daemon.lock');
 }
 
 function isPidAlive(pid: number): boolean {
@@ -804,7 +774,7 @@ function isPidAlive(pid: number): boolean {
   } catch (e) {
     // EPERM means the pid EXISTS but belongs to another user — that IS a
     // live process (benign on a single-user machine, but correct is correct).
-    return (e as NodeJS.ErrnoException).code === "EPERM";
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -819,21 +789,19 @@ export const LOCK_HOLDER_STALE_MS = 120_000;
 // NaN = readable but garbage content; null = unreadable (vanished mid-race).
 function lockHolderPid(lockFile: string): number | null {
   try {
-    return parseInt(readFileSync(lockFile, "utf-8").trim(), 10);
+    return parseInt(readFileSync(lockFile, 'utf-8').trim(), 10);
   } catch {
     return null;
   }
 }
 
-export type ExclusivityResult =
-  | { ok: true }
-  | { ok: false; reason: string };
+export type ExclusivityResult = { ok: true } | { ok: false; reason: string };
 
 export async function acquireDaemonExclusivity(
   store: CronStore,
   consumerRoot: string,
   pid: number,
-  now: Date = new Date(),
+  now: Date = new Date()
 ): Promise<ExclusivityResult> {
   // 1. Heartbeat check — a fresh tick from another LIVE pid means a daemon
   // is already running (stale heartbeats and dead pids don't block).
@@ -867,7 +835,7 @@ export async function acquireDaemonExclusivity(
   for (let attempt = 0; attempt < 3; attempt++) {
     let created = false;
     try {
-      const fd = openSync(lockFile, "wx");
+      const fd = openSync(lockFile, 'wx');
       writeSync(fd, String(pid));
       closeSync(fd);
       created = true;
@@ -894,7 +862,7 @@ export async function acquireDaemonExclusivity(
       // respawn forever. Cross-check the heartbeat: only a holder that is
       // actually ticking blocks startup. A young lock also blocks — a
       // just-started daemon holds the lock briefly before its first beat.
-      let hb: Awaited<ReturnType<CronStore["getDaemonHeartbeat"]>> = null;
+      let hb: Awaited<ReturnType<CronStore['getDaemonHeartbeat']>> = null;
       try {
         hb = await store.getDaemonHeartbeat();
       } catch {}
@@ -921,7 +889,7 @@ export async function acquireDaemonExclusivity(
     // atomically: temp file + rename, then the shared read-back verify.
     const tmp = `${lockFile}.${pid}.tmp`;
     try {
-      writeFileSync(tmp, String(pid), "utf-8");
+      writeFileSync(tmp, String(pid), 'utf-8');
       renameSync(tmp, lockFile);
     } catch {
       try {
@@ -938,7 +906,7 @@ export async function acquireDaemonExclusivity(
 export function releaseDaemonLock(consumerRoot: string, pid: number): void {
   const lockFile = daemonLockPath(consumerRoot);
   try {
-    const holder = parseInt(readFileSync(lockFile, "utf-8").trim(), 10);
+    const holder = parseInt(readFileSync(lockFile, 'utf-8').trim(), 10);
     if (holder === pid) rmSync(lockFile);
   } catch {}
 }
@@ -951,7 +919,7 @@ export const SWEEP_KILL_GRACE_MS = 5_000;
 // every attempt; a retry starts after the last "[runner] retry" line, so an
 // earlier attempt's result is never taken for the final one.
 export async function lastAttemptOutcome(
-  logPath: string,
+  logPath: string
 ): Promise<{ result: InvocationResultRow | null; exitCode: number | null }> {
   let buf: Buffer;
   try {
@@ -960,9 +928,9 @@ export async function lastAttemptOutcome(
     return { result: null, exitCode: null };
   }
   let offset = 0;
-  const retryAt = buf.lastIndexOf("\n[runner] retry ");
+  const retryAt = buf.lastIndexOf('\n[runner] retry ');
   if (retryAt !== -1) {
-    const eol = buf.indexOf("\n", retryAt + 1);
+    const eol = buf.indexOf('\n', retryAt + 1);
     offset = eol === -1 ? buf.length : eol + 1;
   }
   let result: InvocationResultRow | null = null;
@@ -977,7 +945,12 @@ export async function lastAttemptOutcome(
       };
     }
   } catch {}
-  const exits = [...buf.subarray(offset).toString("utf-8").matchAll(/^\[runner\] exit=(-?\d+) /gm)];
+  const exits = [
+    ...buf
+      .subarray(offset)
+      .toString('utf-8')
+      .matchAll(/^\[runner\] exit=(-?\d+) /gm),
+  ];
   const last = exits[exits.length - 1];
   return { result, exitCode: last ? parseInt(last[1]!, 10) : null };
 }
@@ -1013,7 +986,7 @@ export async function reconcileOrphanedRuns(
     now?: Date;
     log?: (msg: string) => void;
     killGraceMs?: number;
-  } = {},
+  } = {}
 ): Promise<number> {
   const nowMs = (opts.now ?? new Date()).getTime();
   const log = opts.log ?? ((m) => console.error(m));
@@ -1042,33 +1015,31 @@ async function closeOrphan(
   store: CronStore,
   row: RunningInvocationRow,
   killGraceMs: number,
-  log: (msg: string) => void,
+  log: (msg: string) => void
 ): Promise<boolean> {
   const logPath = await store.getInvocationLogPath(row.id);
   const recordPath = logPath === null ? null : groupRecordPath(logPath);
   const rec = recordPath === null ? null : readGroupRecord(recordPath);
   if (rec && !runnerIsAlive(rec)) {
     const outcome = await killRunGroup(rec, killGraceMs);
-    if (outcome === "killed") {
+    if (outcome === 'killed') {
       log(`[daemon] killed job process group ${rec.pgid} of ${row.slug} #${row.id}`);
     }
   }
   const { result, exitCode } =
-    logPath === null
-      ? { result: null, exitCode: null }
-      : await lastAttemptOutcome(logPath);
+    logPath === null ? { result: null, exitCode: null } : await lastAttemptOutcome(logPath);
   // The guarded flip: a row that finished since it was listed is left alone.
   const flipped = await store.reconcileRunningInvocations((r) => r.id === row.id);
   if (flipped === 0) return false;
   if (result) {
     const status: InvocationStatus =
       exitCode === 124
-        ? "timeout"
+        ? 'timeout'
         : exitCode !== null && exitCode !== 0
-          ? "fail"
+          ? 'fail'
           : result.ok === false
-            ? "fail"
-            : "ok";
+            ? 'fail'
+            : 'ok';
     await store.finishInvocation(row.id, status, exitCode, result);
   }
   if (recordPath !== null && !(rec && runnerIsAlive(rec))) {
@@ -1101,7 +1072,7 @@ export async function runDaemon(opts: { consumerRoot: string }): Promise<void> {
   const ctx: DaemonCtx = {
     store,
     consumerRoot,
-    cronDir: join(consumerRoot, "cron"),
+    cronDir: join(consumerRoot, 'cron'),
     spawn: makeRunnerSpawn(consumerRoot),
     pid: process.pid,
     startedAt: new Date().toISOString(),
@@ -1112,15 +1083,13 @@ export async function runDaemon(opts: { consumerRoot: string }): Promise<void> {
   const stop = (sig: NodeJS.Signals): void => {
     if (!running) return;
     running = false;
-    console.error(
-      `[daemon] ${sig} — stopping tick loop (children left running)`,
-    );
+    console.error(`[daemon] ${sig} — stopping tick loop (children left running)`);
   };
-  process.on("SIGTERM", () => stop("SIGTERM"));
-  process.on("SIGINT", () => stop("SIGINT"));
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT', () => stop('SIGINT'));
 
   console.error(
-    `[daemon] cronfish ${pkg.version} pid=${ctx.pid} consumer=${consumerRoot} tick=${TICK_MS}ms`,
+    `[daemon] cronfish ${pkg.version} pid=${ctx.pid} consumer=${consumerRoot} tick=${TICK_MS}ms`
   );
   await runDaemonLoop(ctx, { isRunning: () => running });
 }
@@ -1133,7 +1102,7 @@ export async function runDaemonLoop(
   opts: {
     isRunning: () => boolean;
     release?: (consumerRoot: string, pid: number) => void;
-  },
+  }
 ): Promise<void> {
   ctx.shutdown ??= new AbortController();
   let ticks = 0;
@@ -1190,7 +1159,7 @@ export async function runDaemonLoop(
 // after another daemon may already hold the lock, against a closed store.
 export async function shutdownDaemon(
   ctx: DaemonCtx,
-  release: (consumerRoot: string, pid: number) => void = releaseDaemonLock,
+  release: (consumerRoot: string, pid: number) => void = releaseDaemonLock
 ): Promise<void> {
   await stopHousekeeping(ctx);
   release(ctx.consumerRoot, ctx.pid);

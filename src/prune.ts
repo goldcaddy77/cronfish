@@ -5,10 +5,10 @@
 // testable: hand them retention settings, get back a report of what was (or
 // would be) deleted.
 
-import { readdirSync, rmSync, statSync } from "node:fs";
-import { readdir, rm, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
-import { logsRoot } from "./store/paths.ts";
+import { readdirSync, rmSync, statSync } from 'node:fs';
+import { readdir, rm, stat } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import { logsRoot } from './store/paths.ts';
 
 export interface SlugRetention {
   // Delete logs whose mtime is older than this many days.
@@ -61,7 +61,7 @@ interface LogFile {
 function collectBySlug(logsDir: string): Map<string, LogFile[]> {
   const bySlug = new Map<string, LogFile[]>();
   const visit = (dir: string): void => {
-    let entries: import("node:fs").Dirent[];
+    let entries: import('node:fs').Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch {
@@ -73,10 +73,10 @@ function collectBySlug(logsDir: string): Map<string, LogFile[]> {
         visit(full);
         continue;
       }
-      if (!e.name.endsWith(".log")) continue;
-      const slug = relative(logsDir, dir).split("\\").join("/");
-      if (slug === "") continue; // ui.log etc. live at the root — not per-run
-      let st: import("node:fs").Stats;
+      if (!e.name.endsWith('.log')) continue;
+      const slug = relative(logsDir, dir).split('\\').join('/');
+      if (slug === '') continue; // ui.log etc. live at the root — not per-run
+      let st: import('node:fs').Stats;
       try {
         st = statSync(full);
       } catch {
@@ -93,11 +93,7 @@ function collectBySlug(logsDir: string): Map<string, LogFile[]> {
 
 // Decide which of a slug's log files to delete: anything older than maxAgeDays,
 // plus anything beyond the newest maxRuns. Returns the doomed files.
-function selectVictims(
-  files: LogFile[],
-  retention: SlugRetention,
-  nowMs: number,
-): LogFile[] {
+function selectVictims(files: LogFile[], retention: SlugRetention, nowMs: number): LogFile[] {
   const doomed = new Set<LogFile>();
   if (retention.maxAgeDays !== undefined) {
     const cutoff = nowMs - retention.maxAgeDays * 86_400_000;
@@ -116,7 +112,7 @@ function selectVictims(
 function planPrune(
   bySlug: Map<string, LogFile[]>,
   opts: PruneOptions,
-  nowMs: number,
+  nowMs: number
 ): { slug: string; files: LogFile[]; victims: LogFile[] }[] {
   const plan: { slug: string; files: LogFile[]; victims: LogFile[] }[] = [];
   for (const [slug, files] of [...bySlug.entries()].sort()) {
@@ -179,7 +175,7 @@ const ASYNC_FS_BATCH = 32;
 async function inBatches<T>(
   items: T[],
   fn: (item: T) => Promise<void>,
-  signal?: AbortSignal,
+  signal?: AbortSignal
 ): Promise<void> {
   for (let i = 0; i < items.length; i += ASYNC_FS_BATCH) {
     if (signal?.aborted) return;
@@ -189,34 +185,38 @@ async function inBatches<T>(
 
 async function collectBySlugAsync(
   logsDir: string,
-  signal?: AbortSignal,
+  signal?: AbortSignal
 ): Promise<Map<string, LogFile[]>> {
   const bySlug = new Map<string, LogFile[]>();
   const visit = async (dir: string): Promise<void> => {
     if (signal?.aborted) return;
-    let entries: import("node:fs").Dirent[];
+    let entries: import('node:fs').Dirent[];
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
-    const slug = relative(logsDir, dir).split("\\").join("/");
+    const slug = relative(logsDir, dir).split('\\').join('/');
     const logs: string[] = [];
     for (const e of entries) {
       const full = join(dir, e.name);
       if (e.isDirectory()) await visit(full);
-      else if (slug !== "" && e.name.endsWith(".log")) logs.push(full);
+      else if (slug !== '' && e.name.endsWith('.log')) logs.push(full);
     }
     if (logs.length === 0) return;
     const list = bySlug.get(slug) ?? [];
-    await inBatches(logs, async (full) => {
-      try {
-        const st = await stat(full);
-        list.push({ path: full, mtimeMs: st.mtimeMs, size: st.size });
-      } catch {
-        // vanished mid-walk
-      }
-    }, signal);
+    await inBatches(
+      logs,
+      async (full) => {
+        try {
+          const st = await stat(full);
+          list.push({ path: full, mtimeMs: st.mtimeMs, size: st.size });
+        } catch {
+          // vanished mid-walk
+        }
+      },
+      signal
+    );
     if (list.length > 0) bySlug.set(slug, list);
   };
   await visit(logsDir);
@@ -225,10 +225,7 @@ async function collectBySlugAsync(
 
 export async function pruneLogsAsync(opts: PruneOptions): Promise<PruneReport> {
   const nowMs = opts.nowMs ?? Date.now();
-  const bySlug = await collectBySlugAsync(
-    logsRoot(opts.consumerRoot),
-    opts.signal,
-  );
+  const bySlug = await collectBySlugAsync(logsRoot(opts.consumerRoot), opts.signal);
   // An aborted walk saw only part of the tree: a maxRuns cut over a partial
   // listing could pick the wrong files, so delete nothing.
   if (opts.signal?.aborted) return toReport([]);
@@ -236,17 +233,21 @@ export async function pruneLogsAsync(opts: PruneOptions): Promise<PruneReport> {
   for (const { slug, files, victims } of planPrune(bySlug, opts, nowMs)) {
     let bytesFreed = 0;
     const deleted: string[] = [];
-    await inBatches(victims, async (v) => {
-      if (!opts.dryRun) {
-        try {
-          await rm(v.path);
-        } catch {
-          return; // already gone / racing runner — skip silently
+    await inBatches(
+      victims,
+      async (v) => {
+        if (!opts.dryRun) {
+          try {
+            await rm(v.path);
+          } catch {
+            return; // already gone / racing runner — skip silently
+          }
         }
-      }
-      deleted.push(v.path);
-      bytesFreed += v.size;
-    }, opts.signal);
+        deleted.push(v.path);
+        bytesFreed += v.size;
+      },
+      opts.signal
+    );
     slugs.push({ slug, deleted, bytesFreed, kept: files.length - deleted.length });
   }
   return toReport(slugs);
@@ -270,11 +271,8 @@ export const RUNNING_PROTECT_MS = 86_400_000;
 // interface; re-exported here so existing `from "./prune"` type imports keep
 // working. RUNNING_PROTECT_MS stays here — it is the shared retention constant
 // the store impl imports.
-export type {
-  LedgerPruneOptions,
-  LedgerPruneReport,
-} from "./store/interface.ts";
-import type { LedgerPruneReport } from "./store/interface.ts";
+export type { LedgerPruneOptions, LedgerPruneReport } from './store/interface.ts';
+import type { LedgerPruneReport } from './store/interface.ts';
 
 export function ledgerPruneTotal(r: LedgerPruneReport): number {
   return r.invocations + r.runRequests + r.missedAlerts;

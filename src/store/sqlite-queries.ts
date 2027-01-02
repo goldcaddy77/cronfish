@@ -7,8 +7,8 @@
 // an array of builder fns operating on the raw Database, since SQLite migrations
 // use PRAGMA table_info introspection and per-dialect DDL.
 
-import type { Database } from "bun:sqlite";
-import { scheduleKind, type ScheduleKind } from "../next-run.ts";
+import type { Database } from 'bun:sqlite';
+import { scheduleKind, type ScheduleKind } from '../next-run.ts';
 
 // --- Migration ladder (PRAGMA user_version step functions) ---
 
@@ -50,40 +50,40 @@ export const MIGRATIONS: Migration[] = [
   (db) => {
     // ALTER TABLE ADD COLUMN — wrapped because IF NOT EXISTS isn't supported
     // for ADD COLUMN in older sqlite. Check the column first.
-    const cols = db.query("PRAGMA table_info(cron_jobs)").all() as {
+    const cols = db.query('PRAGMA table_info(cron_jobs)').all() as {
       name: string;
     }[];
-    if (!cols.some((c) => c.name === "description")) {
-      db.exec("ALTER TABLE cron_jobs ADD COLUMN description TEXT");
+    if (!cols.some((c) => c.name === 'description')) {
+      db.exec('ALTER TABLE cron_jobs ADD COLUMN description TEXT');
     }
   },
   // v3 — structured per-run results
   (db) => {
-    const cols = db.query("PRAGMA table_info(cron_invocations)").all() as {
+    const cols = db.query('PRAGMA table_info(cron_invocations)').all() as {
       name: string;
     }[];
     const have = new Set(cols.map((c) => c.name));
-    if (!have.has("result_summary"))
-      db.exec("ALTER TABLE cron_invocations ADD COLUMN result_summary TEXT");
-    if (!have.has("result_ok"))
-      db.exec("ALTER TABLE cron_invocations ADD COLUMN result_ok INTEGER");
-    if (!have.has("result_json"))
-      db.exec("ALTER TABLE cron_invocations ADD COLUMN result_json TEXT");
-    if (!have.has("result_truncated"))
+    if (!have.has('result_summary'))
+      db.exec('ALTER TABLE cron_invocations ADD COLUMN result_summary TEXT');
+    if (!have.has('result_ok'))
+      db.exec('ALTER TABLE cron_invocations ADD COLUMN result_ok INTEGER');
+    if (!have.has('result_json'))
+      db.exec('ALTER TABLE cron_invocations ADD COLUMN result_json TEXT');
+    if (!have.has('result_truncated'))
       db.exec(
-        "ALTER TABLE cron_invocations ADD COLUMN result_truncated INTEGER NOT NULL DEFAULT 0",
+        'ALTER TABLE cron_invocations ADD COLUMN result_truncated INTEGER NOT NULL DEFAULT 0'
       );
   },
   // v4 — alert outcome per invocation
   (db) => {
-    const cols = db.query("PRAGMA table_info(cron_invocations)").all() as {
+    const cols = db.query('PRAGMA table_info(cron_invocations)').all() as {
       name: string;
     }[];
     const have = new Set(cols.map((c) => c.name));
-    if (!have.has("alert_status"))
-      db.exec("ALTER TABLE cron_invocations ADD COLUMN alert_status TEXT");
-    if (!have.has("alert_error"))
-      db.exec("ALTER TABLE cron_invocations ADD COLUMN alert_error TEXT");
+    if (!have.has('alert_status'))
+      db.exec('ALTER TABLE cron_invocations ADD COLUMN alert_status TEXT');
+    if (!have.has('alert_error'))
+      db.exec('ALTER TABLE cron_invocations ADD COLUMN alert_error TEXT');
   },
   // v5 — missed-schedule alerts table (watchdog dedup)
   (db) => {
@@ -103,28 +103,25 @@ export const MIGRATIONS: Migration[] = [
   // is rebuilt to widen the trigger CHECK with 'catchup' and gains
   // duration_ms/attempt/scheduled_for; run-request + heartbeat tables land.
   (db) => {
-    const jobCols = db.query("PRAGMA table_info(cron_jobs)").all() as {
+    const jobCols = db.query('PRAGMA table_info(cron_jobs)').all() as {
       name: string;
     }[];
     const have = new Set(jobCols.map((c) => c.name));
     const add = (col: string, ddl: string) => {
       if (!have.has(col)) db.exec(`ALTER TABLE cron_jobs ADD COLUMN ${ddl}`);
     };
-    add(
-      "state",
-      "state TEXT CHECK (state IN ('active','disabled','deleted'))",
-    );
-    add("next_run_at", "next_run_at TEXT");
-    add("last_run_at", "last_run_at TEXT");
-    add("last_status", "last_status TEXT");
-    add("file_path", "file_path TEXT");
-    add("file_mtime", "file_mtime TEXT");
+    add('state', "state TEXT CHECK (state IN ('active','disabled','deleted'))");
+    add('next_run_at', 'next_run_at TEXT');
+    add('last_run_at', 'last_run_at TEXT');
+    add('last_status', 'last_status TEXT');
+    add('file_path', 'file_path TEXT');
+    add('file_mtime', 'file_mtime TEXT');
     // Change detection is size+mtime — mtime alone misses an mtime-preserving
     // replacement (`cp -p`).
-    add("file_size", "file_size INTEGER");
+    add('file_size', 'file_size INTEGER');
     add(
-      "schedule_kind",
-      "schedule_kind TEXT CHECK (schedule_kind IN ('interval','cron','once','manual'))",
+      'schedule_kind',
+      "schedule_kind TEXT CHECK (schedule_kind IN ('interval','cron','once','manual'))"
     );
 
     // Backfill state from the legacy enabled/deleted_at pair — state is the
@@ -140,7 +137,7 @@ export const MIGRATIONS: Migration[] = [
     // Backfill schedule_kind from the stored schedule text; unparseable
     // legacy rows just stay NULL (the next sync rewrites them).
     const jobs = db
-      .query("SELECT id, schedule FROM cron_jobs WHERE schedule_kind IS NULL")
+      .query('SELECT id, schedule FROM cron_jobs WHERE schedule_kind IS NULL')
       .all() as { id: number; schedule: string }[];
     for (const j of jobs) {
       let kind: ScheduleKind | null = null;
@@ -148,9 +145,10 @@ export const MIGRATIONS: Migration[] = [
         kind = scheduleKind(j.schedule);
       } catch {}
       if (kind) {
-        db.prepare(
-          "UPDATE cron_jobs SET schedule_kind = $kind WHERE id = $id",
-        ).run({ $kind: kind, $id: j.id });
+        db.prepare('UPDATE cron_jobs SET schedule_kind = $kind WHERE id = $id').run({
+          $kind: kind,
+          $id: j.id,
+        });
       }
     }
 
@@ -281,14 +279,11 @@ export const SQLITE_MARK_DELETED_ALL =
 // Placeholders are built per call (variable arity) — the caller assembles the
 // `$s0,$s1,...` fragment and merges the params.
 export function buildSqliteMarkDeletedExcept(slugCount: number): string {
-  const placeholders = Array.from({ length: slugCount }, (_, i) => `$s${i}`).join(
-    ",",
-  );
+  const placeholders = Array.from({ length: slugCount }, (_, i) => `$s${i}`).join(',');
   return `UPDATE cron_jobs SET deleted_at = $now, state = 'deleted' WHERE deleted_at IS NULL AND slug NOT IN (${placeholders})`;
 }
 
-export const SQLITE_JOB_ID_BY_SLUG =
-  "SELECT id FROM cron_jobs WHERE slug = $slug";
+export const SQLITE_JOB_ID_BY_SLUG = 'SELECT id FROM cron_jobs WHERE slug = $slug';
 
 export const SQLITE_LIST_ENABLED_JOBS = `SELECT id, slug, schedule FROM cron_jobs
    WHERE enabled = 1 AND deleted_at IS NULL`;
@@ -304,11 +299,10 @@ export const SQLITE_LIST_JOB_SYNC_STATE = `SELECT id, slug, state, schedule, sch
    FROM cron_jobs
    WHERE state IS NULL OR state != 'deleted'`;
 
-export const SQLITE_SET_JOB_NEXT_RUN =
-  "UPDATE cron_jobs SET next_run_at = $next WHERE id = $id";
+export const SQLITE_SET_JOB_NEXT_RUN = 'UPDATE cron_jobs SET next_run_at = $next WHERE id = $id';
 
 export const SQLITE_SET_JOB_LAST_RUN =
-  "UPDATE cron_jobs SET last_run_at = $last, last_status = $status WHERE id = $id";
+  'UPDATE cron_jobs SET last_run_at = $last, last_status = $status WHERE id = $id';
 
 // --- Invocations ---
 
@@ -316,7 +310,7 @@ export const SQLITE_START_INVOCATION = `INSERT INTO cron_invocations (job_id, st
    VALUES ($job_id, $now, 'running', $trigger, $log_path, $attempt, $scheduled_for)`;
 
 export const SQLITE_INVOCATION_STARTED_AT =
-  "SELECT started_at FROM cron_invocations WHERE id = $id";
+  'SELECT started_at FROM cron_invocations WHERE id = $id';
 
 export const SQLITE_FINISH_INVOCATION = `UPDATE cron_invocations
    SET finished_at = $now,
@@ -352,10 +346,10 @@ export const SQLITE_SET_INVOCATION_ALERT = `UPDATE cron_invocations
    WHERE id = $id`;
 
 export const SQLITE_SET_INVOCATION_LOG_PATH =
-  "UPDATE cron_invocations SET log_path = $p WHERE id = $id";
+  'UPDATE cron_invocations SET log_path = $p WHERE id = $id';
 
 export const SQLITE_GET_INVOCATION_LOG_PATH =
-  "SELECT log_path FROM cron_invocations WHERE id = $id";
+  'SELECT log_path FROM cron_invocations WHERE id = $id';
 
 export const SQLITE_LAST_OK_STARTED_AT = `SELECT started_at FROM cron_invocations
    WHERE job_id = $job_id AND status = 'ok'
@@ -392,7 +386,7 @@ export const SQLITE_SELECT_CLAIMABLE_RUN_REQUESTS = `SELECT r.id, r.job_id, j.sl
    ORDER BY r.requested_at ASC, r.id ASC`;
 
 export const SQLITE_CLAIM_RUN_REQUEST =
-  "UPDATE cron_run_requests SET picked_up_at = $now WHERE id = $id";
+  'UPDATE cron_run_requests SET picked_up_at = $now WHERE id = $id';
 
 export const SQLITE_EXPIRE_RUN_REQUEST = `UPDATE cron_run_requests SET expired_at = $now
    WHERE id = $id AND expired_at IS NULL`;
@@ -401,10 +395,10 @@ export const SQLITE_CLEAR_RUN_REQUEST_CLAIM = `UPDATE cron_run_requests SET pick
    WHERE id = $id AND invocation_id IS NULL`;
 
 export const SQLITE_LINK_RUN_REQUEST_INVOCATION =
-  "UPDATE cron_run_requests SET invocation_id = $inv WHERE id = $id";
+  'UPDATE cron_run_requests SET invocation_id = $inv WHERE id = $id';
 
 export const SQLITE_GET_RUN_REQUEST =
-  "SELECT picked_up_at, invocation_id, expired_at FROM cron_run_requests WHERE id = $id";
+  'SELECT picked_up_at, invocation_id, expired_at FROM cron_run_requests WHERE id = $id';
 
 // --- Heartbeat ---
 
@@ -488,7 +482,7 @@ export const SQLITE_LIST_JOBS_WITH_LAST_INVOCATION = `
   ORDER BY j.deleted_at IS NOT NULL, j.slug
 `;
 
-export const SQLITE_GET_JOB_BY_SLUG = "SELECT * FROM cron_jobs WHERE slug = ?";
+export const SQLITE_GET_JOB_BY_SLUG = 'SELECT * FROM cron_jobs WHERE slug = ?';
 
 export const SQLITE_LAST_INVOCATION_STARTED_AT = `SELECT i.started_at FROM cron_invocations i
    JOIN cron_jobs j ON j.id = i.job_id
@@ -551,22 +545,21 @@ export const SQLITE_LAST_RESULTS = `SELECT j.slug AS slug, i.result_summary AS r
 export const SQLITE_DOOMED_INVOCATION_PREDICATE = `job_id = $job AND started_at < $cutoff
       AND NOT (status = 'running' AND started_at >= $running_cutoff)`;
 
-export const SQLITE_PRUNE_LIST_JOBS =
-  "SELECT id, slug FROM cron_jobs ORDER BY slug";
+export const SQLITE_PRUNE_LIST_JOBS = 'SELECT id, slug FROM cron_jobs ORDER BY slug';
 
 export const SQLITE_PRUNE_COUNT_MISSED =
-  "SELECT COUNT(*) AS n FROM cron_missed_alerts WHERE job_id = $job AND fired_at < $cutoff";
+  'SELECT COUNT(*) AS n FROM cron_missed_alerts WHERE job_id = $job AND fired_at < $cutoff';
 
 export const SQLITE_PRUNE_COUNT_RUN_REQUESTS =
-  "SELECT COUNT(*) AS n FROM cron_run_requests WHERE job_id = $job AND requested_at < $cutoff";
+  'SELECT COUNT(*) AS n FROM cron_run_requests WHERE job_id = $job AND requested_at < $cutoff';
 
 export const SQLITE_PRUNE_COUNT_INVOCATIONS = `SELECT COUNT(*) AS n FROM cron_invocations WHERE ${SQLITE_DOOMED_INVOCATION_PREDICATE}`;
 
 export const SQLITE_PRUNE_DELETE_MISSED =
-  "DELETE FROM cron_missed_alerts WHERE job_id = $job AND fired_at < $cutoff";
+  'DELETE FROM cron_missed_alerts WHERE job_id = $job AND fired_at < $cutoff';
 
 export const SQLITE_PRUNE_DELETE_RUN_REQUESTS =
-  "DELETE FROM cron_run_requests WHERE job_id = $job AND requested_at < $cutoff";
+  'DELETE FROM cron_run_requests WHERE job_id = $job AND requested_at < $cutoff';
 
 export const SQLITE_PRUNE_NULL_RUN_REQUEST_REFS = `UPDATE cron_run_requests SET invocation_id = NULL
            WHERE job_id = $job AND invocation_id IN

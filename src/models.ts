@@ -13,7 +13,7 @@
 // (a hosted Anthropic-compatible endpoint), through Broker on the host
 // process's BROKER_URL and BROKER_TOKEN (POS-2311); see subconsciousClaudeEnv.
 
-export type Provider = "anthropic" | "local" | "subconscious";
+export type Provider = 'anthropic' | 'local' | 'subconscious';
 
 export interface Resolved {
   provider: Provider;
@@ -21,23 +21,23 @@ export interface Resolved {
 }
 
 const ALIASES: Record<string, string> = {
-  haiku: "claude-haiku-4-5-20251001",
-  sonnet: "claude-sonnet-4-6",
-  opus: "claude-opus-4-7",
+  haiku: 'claude-haiku-4-5-20251001',
+  sonnet: 'claude-sonnet-4-6',
+  opus: 'claude-opus-4-7',
 };
 
 export function resolveModel(input: string | undefined): Resolved {
-  const raw = (input ?? "haiku").trim();
-  if (raw.startsWith("local:")) {
-    return { provider: "local", id: raw.slice("local:".length) };
+  const raw = (input ?? 'haiku').trim();
+  if (raw.startsWith('local:')) {
+    return { provider: 'local', id: raw.slice('local:'.length) };
   }
-  if (raw.startsWith("subconscious/")) {
+  if (raw.startsWith('subconscious/')) {
     // Subconscious's model namespace includes the prefix (e.g.
     // subconscious/glm-5.2) — pass the id through verbatim.
-    return { provider: "subconscious", id: raw };
+    return { provider: 'subconscious', id: raw };
   }
-  if (ALIASES[raw]) return { provider: "anthropic", id: ALIASES[raw] };
-  return { provider: "anthropic", id: raw };
+  if (ALIASES[raw]) return { provider: 'anthropic', id: ALIASES[raw] };
+  return { provider: 'anthropic', id: raw };
 }
 
 // Env block to inject when spawning `claude` for a local model.
@@ -45,9 +45,8 @@ export function resolveModel(input: string | undefined): Resolved {
 // so the same binary can target Ollama, LiteLLM, LM Studio, or a remote
 // box on the LAN without touching cronfish.
 export function localClaudeEnv(modelId: string): Record<string, string> {
-  const baseUrl =
-    process.env.CRONFISH_LOCAL_BASE_URL ?? "http://localhost:11434";
-  const authToken = process.env.CRONFISH_LOCAL_AUTH_TOKEN ?? "ollama";
+  const baseUrl = process.env.CRONFISH_LOCAL_BASE_URL ?? 'http://localhost:11434';
+  const authToken = process.env.CRONFISH_LOCAL_AUTH_TOKEN ?? 'ollama';
   return backendClaudeEnv(baseUrl, authToken, modelId);
 }
 
@@ -64,14 +63,14 @@ export interface ClaudeSpawnEnv {
 }
 
 // Every backend block hides the retired Anthropic key from the child.
-const ALWAYS_UNSET = ["ANTHROPIC_API_KEY"];
+const ALWAYS_UNSET = ['ANTHROPIC_API_KEY'];
 // On the Broker path the child holds no Subconscious credential at all.
-const BROKER_UNSET = [...ALWAYS_UNSET, "SUBCONSCIOUS_API_KEY", "SUBCONSCIOUS_BASE_URL"];
+const BROKER_UNSET = [...ALWAYS_UNSET, 'SUBCONSCIOUS_API_KEY', 'SUBCONSCIOUS_BASE_URL'];
 
 // The child's env: the host env, minus what the block hides, plus the block.
 export function mergeChildEnv(
   host: Record<string, string | undefined>,
-  spawn: ClaudeSpawnEnv,
+  spawn: ClaudeSpawnEnv
 ): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(host)) if (v !== undefined) out[k] = v;
@@ -86,10 +85,10 @@ export function mergeChildEnv(
 // never holds a token of its own.
 export type BrokerClient = (
   slug: string,
-  attribution: { purpose: string; label?: string },
+  attribution: { purpose: string; label?: string }
 ) => { baseURL: string; apiKey: string; headers: Record<string, string> };
 
-const BROKER_PACKAGE = "@goldcaddy77/broker";
+const BROKER_PACKAGE = '@goldcaddy77/broker';
 
 async function importBrokerClient(): Promise<BrokerClient> {
   let mod: { broker?: BrokerClient };
@@ -98,10 +97,10 @@ async function importBrokerClient(): Promise<BrokerClient> {
   } catch {
     throw new Error(
       `[models] subconscious/* models go through Broker, but ${BROKER_PACKAGE} is not installed in the host. ` +
-        `Install it beside cronfish (docs: broker repo docs/client.md), or set CRONFISH_BROKER_DIRECT=subconscious to call the vendor on SUBCONSCIOUS_API_KEY.`,
+        `Install it beside cronfish (docs: broker repo docs/client.md), or set CRONFISH_BROKER_DIRECT=subconscious to call the vendor on SUBCONSCIOUS_API_KEY.`
     );
   }
-  if (typeof mod.broker !== "function") {
+  if (typeof mod.broker !== 'function') {
     throw new Error(`[models] ${BROKER_PACKAGE} has no broker() export`);
   }
   return mod.broker;
@@ -133,22 +132,21 @@ export function _setBrokerSeams(seams: {
 // CRONFISH_BROKER_DIRECT=subconscious (or `all`): the explicit override that
 // sends the vendor the old way, on SUBCONSCIOUS_API_KEY.
 function directOverride(): boolean {
-  const raw = process.env.CRONFISH_BROKER_DIRECT ?? "";
+  const raw = process.env.CRONFISH_BROKER_DIRECT ?? '';
   return raw
-    .split(",")
+    .split(',')
     .map((s) => s.trim().toLowerCase())
-    .some((s) => s === "subconscious" || s === "all");
+    .some((s) => s === 'subconscious' || s === 'all');
 }
 
 function directSubconsciousEnv(modelId: string, why: string): ClaudeSpawnEnv {
-  const baseUrl = (
-    process.env.SUBCONSCIOUS_BASE_URL ?? "https://api.subconscious.dev"
-  ).replace(/\/$/, "");
+  const baseUrl = (process.env.SUBCONSCIOUS_BASE_URL ?? 'https://api.subconscious.dev').replace(
+    /\/$/,
+    ''
+  );
   const authToken = process.env.SUBCONSCIOUS_API_KEY;
   if (!authToken) {
-    throw new Error(
-      `[models] ${why}, and SUBCONSCIOUS_API_KEY is not set for the direct backup`,
-    );
+    throw new Error(`[models] ${why}, and SUBCONSCIOUS_API_KEY is not set for the direct backup`);
   }
   const trace = `WARN subconscious DIRECT on SUBCONSCIOUS_API_KEY, not Broker (${why}) base_url=${baseUrl}`;
   console.warn(`[models] ${trace}`);
@@ -169,23 +167,23 @@ const ATTRIBUTION_VALUE = /^[\w.:/@-]{1,120}$/;
 // never a silent fallback.
 export async function subconsciousClaudeEnv(
   modelId: string,
-  opts: { label?: string } = {},
+  opts: { label?: string } = {}
 ): Promise<ClaudeSpawnEnv> {
   if (directOverride()) {
-    return directSubconsciousEnv(modelId, "CRONFISH_BROKER_DIRECT override");
+    return directSubconsciousEnv(modelId, 'CRONFISH_BROKER_DIRECT override');
   }
   const client = await loadBroker();
   const label = opts.label && ATTRIBUTION_VALUE.test(opts.label) ? opts.label : undefined;
   let vendor: ReturnType<BrokerClient>;
   try {
-    vendor = client("subconscious", { purpose: "cronfish", ...(label ? { label } : {}) });
+    vendor = client('subconscious', { purpose: 'cronfish', ...(label ? { label } : {}) });
   } catch (e) {
     // A label Broker would drop (it looks random) is not worth failing the run.
     if (!label || !/attribution/.test((e as Error).message)) throw e;
-    vendor = client("subconscious", { purpose: "cronfish" });
+    vendor = client('subconscious', { purpose: 'cronfish' });
   }
   // Broker's own root: BROKER_URL as the client normalized it, path kept.
-  const root = vendor.baseURL.replace(/\/v\/subconscious$/, "");
+  const root = vendor.baseURL.replace(/\/v\/subconscious$/, '');
   const down = await probe(root);
   if (down !== null) {
     return directSubconsciousEnv(modelId, `Broker unreachable at ${root}: ${down}`);
@@ -193,7 +191,7 @@ export async function subconsciousClaudeEnv(
   const env = backendClaudeEnv(vendor.baseURL, vendor.apiKey, modelId);
   const headers = Object.entries(vendor.headers)
     .map(([k, v]) => `${k}: ${v}`)
-    .join("\n");
+    .join('\n');
   if (headers) env.ANTHROPIC_CUSTOM_HEADERS = headers;
   return {
     env,
@@ -206,17 +204,17 @@ export async function subconsciousClaudeEnv(
 // for api.anthropic.com models. Single dispatch point for the runner.
 export async function claudeEnvFor(
   r: Resolved,
-  opts: { label?: string } = {},
+  opts: { label?: string } = {}
 ): Promise<ClaudeSpawnEnv | undefined> {
-  if (r.provider === "local") return { env: localClaudeEnv(r.id), unset: ALWAYS_UNSET };
-  if (r.provider === "subconscious") return subconsciousClaudeEnv(r.id, opts);
+  if (r.provider === 'local') return { env: localClaudeEnv(r.id), unset: ALWAYS_UNSET };
+  if (r.provider === 'subconscious') return subconsciousClaudeEnv(r.id, opts);
   return undefined;
 }
 
 function backendClaudeEnv(
   baseUrl: string,
   authToken: string,
-  modelId: string,
+  modelId: string
 ): Record<string, string> {
   return {
     ANTHROPIC_BASE_URL: baseUrl,
@@ -229,6 +227,6 @@ function backendClaudeEnv(
     ANTHROPIC_DEFAULT_SONNET_MODEL: modelId,
     ANTHROPIC_DEFAULT_OPUS_MODEL: modelId,
     CLAUDE_CODE_SUBAGENT_MODEL: modelId,
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   };
 }

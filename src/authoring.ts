@@ -20,43 +20,39 @@
 //      write is considered successful. If cronfish cannot read what we just
 //      wrote, the file is removed and the error is raised — no half-armed job.
 
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
-import { Cron } from "croner";
-import { JobValidationError, loadJob, type Concurrency, type JobKind } from "./jobs.ts";
-import { dispatchSchedule, type Dispatched } from "./schedule.ts";
-import { DEFAULT_GRACE_SECONDS, ONE_TIME_DIR } from "./oneTime.ts";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
+import { Cron } from 'croner';
+import { JobValidationError, loadJob, type Concurrency, type JobKind } from './jobs.ts';
+import { dispatchSchedule, type Dispatched } from './schedule.ts';
+import { DEFAULT_GRACE_SECONDS, ONE_TIME_DIR } from './oneTime.ts';
 
 export class AuthoringError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "AuthoringError";
+    this.name = 'AuthoringError';
   }
 }
 
-export const JOB_KINDS: JobKind[] = ["md", "ts", "sh"];
+export const JOB_KINDS: JobKind[] = ['md', 'ts', 'sh'];
 
 // --- name → slug -------------------------------------------------------------
 
 /** Lowercase alnum+dash. Rejects path traversal and names that slugify to nothing. */
 export function slugifyJobName(name: string): string {
-  if (typeof name !== "string" || !name.trim()) {
-    throw new AuthoringError("name is required");
+  if (typeof name !== 'string' || !name.trim()) {
+    throw new AuthoringError('name is required');
   }
-  if (name.includes("/") || name.includes("\\") || name.includes("..")) {
-    throw new AuthoringError(
-      `name must be a plain job name, not a path: "${name}"`,
-    );
+  if (name.includes('/') || name.includes('\\') || name.includes('..')) {
+    throw new AuthoringError(`name must be a plain job name, not a path: "${name}"`);
   }
   const slug = name
     .toLowerCase()
-    .replace(/\.(md|ts|sh)$/, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/\.(md|ts|sh)$/, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
   if (!slug) {
-    throw new AuthoringError(
-      `name "${name}" slugifies to nothing — use letters and digits`,
-    );
+    throw new AuthoringError(`name "${name}" slugifies to nothing — use letters and digits`);
   }
   return slug;
 }
@@ -70,9 +66,9 @@ export function slugifyJobName(name: string): string {
  * `grace_seconds` it would be refused at load time anyway.
  */
 export function parseFutureRunAt(runAt: string, now: Date = new Date()): Date {
-  if (typeof runAt !== "string" || !runAt.trim()) {
+  if (typeof runAt !== 'string' || !runAt.trim()) {
     throw new AuthoringError(
-      'run_at is required — an ISO timestamp (2026-08-29T09:07:00-04:00) or a relative offset ("+90m")',
+      'run_at is required — an ISO timestamp (2026-08-29T09:07:00-04:00) or a relative offset ("+90m")'
     );
   }
   const s = runAt.trim();
@@ -93,12 +89,12 @@ export function parseFutureRunAt(runAt: string, now: Date = new Date()): Date {
   const t = new Date(s);
   if (Number.isNaN(t.getTime())) {
     throw new AuthoringError(
-      `run_at "${s}" is not a parseable timestamp — use ISO (2026-08-29T09:07:00, local; add Z or an offset to pin the zone) or "+90m"`,
+      `run_at "${s}" is not a parseable timestamp — use ISO (2026-08-29T09:07:00, local; add Z or an offset to pin the zone) or "+90m"`
     );
   }
   if (t.getTime() <= now.getTime()) {
     throw new AuthoringError(
-      `run_at ${toLocalOffsetIso(t)} is in the past (now ${toLocalOffsetIso(now)}) — one-time jobs must be scheduled in the future`,
+      `run_at ${toLocalOffsetIso(t)} is in the past (now ${toLocalOffsetIso(now)}) — one-time jobs must be scheduled in the future`
     );
   }
   return t;
@@ -107,8 +103,8 @@ export function parseFutureRunAt(runAt: string, now: Date = new Date()): Date {
 /** Local-time ISO WITH an explicit offset — unambiguous in frontmatter. */
 export function toLocalOffsetIso(d: Date): string {
   const off = -d.getTimezoneOffset();
-  const sign = off >= 0 ? "+" : "-";
-  const pad = (n: number) => String(Math.abs(n)).padStart(2, "0");
+  const sign = off >= 0 ? '+' : '-';
+  const pad = (n: number) => String(Math.abs(n)).padStart(2, '0');
   const local = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
   return `${local.toISOString().slice(0, 19)}${sign}${pad(Math.trunc(off / 60))}:${pad(off % 60)}`;
 }
@@ -125,20 +121,20 @@ export function toLocalOffsetIso(d: Date): string {
 export function previewFires(
   schedule: string | number,
   count: number,
-  from: Date = new Date(),
+  from: Date = new Date()
 ): Date[] {
   const d: Dispatched = dispatchSchedule(schedule);
-  if (d.kind === "manual") return [];
-  if (d.kind === "seconds") {
+  if (d.kind === 'manual') return [];
+  if (d.kind === 'seconds') {
     return Array.from(
       { length: count },
-      (_, i) => new Date(from.getTime() + (i + 1) * d.value * 1000),
+      (_, i) => new Date(from.getTime() + (i + 1) * d.value * 1000)
     );
   }
   const runs = new Cron(d.expr).nextRuns(count, from);
   if (!runs.length) {
     throw new AuthoringError(
-      `cron "${d.expr}" has no future occurrence after ${toLocalOffsetIso(from)} — check the day-of-month/month fields`,
+      `cron "${d.expr}" has no future occurrence after ${toLocalOffsetIso(from)} — check the day-of-month/month fields`
     );
   }
   return runs;
@@ -147,8 +143,8 @@ export function previewFires(
 /** One-line human summary of what a schedule actually resolved to. */
 export function describeSchedule(schedule: string | number): string {
   const d = dispatchSchedule(schedule);
-  if (d.kind === "manual") return "manual (never auto-fires)";
-  if (d.kind === "seconds") return `every ${d.value}s (interval)`;
+  if (d.kind === 'manual') return 'manual (never auto-fires)';
+  if (d.kind === 'seconds') return `every ${d.value}s (interval)`;
   return `cron "${d.expr}" (local time)`;
 }
 
@@ -168,7 +164,7 @@ export function relativeFromNow(target: Date, now: Date = new Date()): string {
   if (h) parts.push(`${h}h`);
   if (m) parts.push(`${m}m`);
   if (!parts.length) parts.push(`${s}s`);
-  return past ? `${parts.join(" ")} ago` : `in ${parts.join(" ")}`;
+  return past ? `${parts.join(' ')} ago` : `in ${parts.join(' ')}`;
 }
 
 // --- file rendering ----------------------------------------------------------
@@ -177,8 +173,8 @@ export function relativeFromNow(target: Date, now: Date = new Date()): string {
 // YAML subset, and the TS config parser chokes on stray quotes and comments.
 function inline(s: string): string {
   return s
-    .replace(/[\r\n'"`]+/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/[\r\n'"`]+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -199,75 +195,68 @@ export interface RenderOptions {
 
 export function renderJobFile(o: RenderOptions): string {
   const body = o.body.trim();
-  if (!body) throw new AuthoringError("body is required (the prompt or script)");
+  if (!body) throw new AuthoringError('body is required (the prompt or script)');
   const desc = o.description ? inline(o.description) : undefined;
 
   // Raw (key, value) pairs in a stable, readable order. Each renderer below
   // turns them into its own literal syntax — one list, three formats.
   const fields: [string, string | number | boolean][] = [];
-  if (desc) fields.push(["description", desc]);
-  if (o.schedule !== undefined) fields.push(["schedule", inline(o.schedule)]);
+  if (desc) fields.push(['description', desc]);
+  if (o.schedule !== undefined) fields.push(['schedule', inline(o.schedule)]);
   if (o.runAtIso !== undefined) {
-    fields.push(["run_at", o.runAtIso]);
-    fields.push(["grace_seconds", o.graceSeconds ?? DEFAULT_GRACE_SECONDS]);
+    fields.push(['run_at', o.runAtIso]);
+    fields.push(['grace_seconds', o.graceSeconds ?? DEFAULT_GRACE_SECONDS]);
   }
-  if (o.kind === "md" && o.model) fields.push(["model", o.model]);
-  fields.push(["enabled", o.enabled]);
-  if (o.timeout !== undefined) fields.push(["timeout", o.timeout]);
-  if (o.retries !== undefined) fields.push(["retries", o.retries]);
-  if (o.concurrency !== undefined) fields.push(["concurrency", o.concurrency]);
+  if (o.kind === 'md' && o.model) fields.push(['model', o.model]);
+  fields.push(['enabled', o.enabled]);
+  if (o.timeout !== undefined) fields.push(['timeout', o.timeout]);
+  if (o.retries !== undefined) fields.push(['retries', o.retries]);
+  if (o.concurrency !== undefined) fields.push(['concurrency', o.concurrency]);
 
   // Strings are always quoted: cronfish's frontmatter parsers strip a matching
   // pair of quotes, and an unquoted value silently loses everything after a
   // ` #`. Quoting is the difference between "0 9 * * *" and "0 9".
   const lit = (v: string | number | boolean): string =>
-    typeof v === "string" ? `"${v}"` : String(v);
+    typeof v === 'string' ? `"${v}"` : String(v);
 
-  if (o.kind === "md") {
-    return [
-      "---",
-      ...fields.map(([k, v]) => `${k}: ${lit(v)}`),
-      "---",
-      "",
-      body,
-      "",
-    ].join("\n");
+  if (o.kind === 'md') {
+    return ['---', ...fields.map(([k, v]) => `${k}: ${lit(v)}`), '---', '', body, ''].join('\n');
   }
 
-  if (o.kind === "ts") {
+  if (o.kind === 'ts') {
     if (/\bexport\s+const\s+config\b/.test(body)) {
       throw new AuthoringError(
-        "ts body must not define `export const config` — cronfish generates it from the arguments so there is exactly one source of truth",
+        'ts body must not define `export const config` — cronfish generates it from the arguments so there is exactly one source of truth'
       );
     }
     // NEVER put comments inside the config literal — the static parser in
     // frontmatter.ts scans braces and quotes, and a comment defeats it.
     const config = [
-      "export const config = {",
+      'export const config = {',
       ...fields.map(([k, v]) => `  ${k}: ${lit(v)},`),
-      "};",
-    ].join("\n");
+      '};',
+    ].join('\n');
     const main = /\bexport\s+default\b/.test(body)
       ? body
       : `export default async function run(): Promise<void> {\n${body
-          .split("\n")
+          .split('\n')
           .map((l) => (l.trim() ? `  ${l}` : l))
-          .join("\n")}\n}`;
+          .join('\n')}\n}`;
     return `${config}\n\n${main}\n`;
   }
 
   // sh — comment frontmatter after the shebang. We own the shebang line.
-  const script = body.replace(/^#![^\n]*\n/, "");
+  const script = body.replace(/^#![^\n]*\n/, '');
   return [
-    "#!/usr/bin/env bash",
-    "# ---",
+    '#!/usr/bin/env bash',
+    '# ---',
     ...fields.map(([k, v]) => `# ${k}: ${lit(v)}`),
-    "# ---",
-    "set -euo pipefail",
-    "",
+    '# ---',
+    'set -euo pipefail',
+    '',
     script,
-    "",
-  ].join("\n");
+    '',
+  ].join('\n');
 }
 
 // --- plan / commit -----------------------------------------------------------
@@ -313,7 +302,7 @@ export interface NewJobPlan {
 }
 
 const PLACEHOLDER_BODY: Record<JobKind, string> = {
-  md: "TODO: describe the job. This body is handed to the agent CLI verbatim at fire time.",
+  md: 'TODO: describe the job. This body is handed to the agent CLI verbatim at fire time.',
   ts: 'console.log("TODO: implement this job");',
   sh: 'echo "TODO: implement this job"',
 };
@@ -331,41 +320,40 @@ function safeChild(dir: string, filename: string): string {
  * writing it. `plan.fires` is the payoff: the caller prints the resolved fire
  * times, so "I hope this parses" becomes "I watched it resolve to Aug 29 09:07".
  */
-export function planNewJob(
-  cronDir: string,
-  spec: NewJobSpec,
-  previewCount = 3,
-): NewJobPlan {
+export function planNewJob(cronDir: string, spec: NewJobSpec, previewCount = 3): NewJobPlan {
   const now = spec.now ?? new Date();
 
   if (!JOB_KINDS.includes(spec.kind)) {
     throw new AuthoringError(
-      `kind must be one of ${JOB_KINDS.join("|")}, got "${String(spec.kind)}"`,
+      `kind must be one of ${JOB_KINDS.join('|')}, got "${String(spec.kind)}"`
     );
   }
-  const hasSchedule = spec.schedule !== undefined && spec.schedule !== "";
-  const hasRunAt = spec.runAt !== undefined && spec.runAt !== "";
+  const hasSchedule = spec.schedule !== undefined && spec.schedule !== '';
+  const hasRunAt = spec.runAt !== undefined && spec.runAt !== '';
   if (hasSchedule && hasRunAt) {
     throw new AuthoringError(
-      "pick one: --schedule (recurring) or --at (one-time). A recurring cron expression pinned to a single date is not a one-time job — it fires again next year.",
+      'pick one: --schedule (recurring) or --at (one-time). A recurring cron expression pinned to a single date is not a one-time job — it fires again next year.'
     );
   }
   if (!hasSchedule && !hasRunAt) {
     throw new AuthoringError(
-      'a job needs a time: --schedule "every day at 9:00" (recurring) or --at 2026-08-29T09:07 (one-time, fires once then archives itself)',
+      'a job needs a time: --schedule "every day at 9:00" (recurring) or --at 2026-08-29T09:07 (one-time, fires once then archives itself)'
     );
   }
   if (!hasRunAt && spec.graceSeconds !== undefined) {
-    throw new AuthoringError("--grace only applies to one-time jobs (--at)");
+    throw new AuthoringError('--grace only applies to one-time jobs (--at)');
   }
-  if (spec.graceSeconds !== undefined && (!Number.isInteger(spec.graceSeconds) || spec.graceSeconds < 0)) {
+  if (
+    spec.graceSeconds !== undefined &&
+    (!Number.isInteger(spec.graceSeconds) || spec.graceSeconds < 0)
+  ) {
     throw new AuthoringError(
-      `--grace must be a non-negative integer of seconds, got ${spec.graceSeconds}`,
+      `--grace must be a non-negative integer of seconds, got ${spec.graceSeconds}`
     );
   }
-  if (spec.kind !== "md" && spec.model) {
+  if (spec.kind !== 'md' && spec.model) {
     throw new AuthoringError(
-      `--model only applies to .md jobs (they are handed to an agent CLI); a .${spec.kind} job runs the code you wrote`,
+      `--model only applies to .md jobs (they are handed to an agent CLI); a .${spec.kind} job runs the code you wrote`
     );
   }
 
@@ -374,37 +362,37 @@ export function planNewJob(
   // "group related crons in folders" and "always create with cronfish new" are
   // contradictory instructions. One-time jobs are exempt: cron/one-time/ IS
   // their location and is what marks them one-time.
-  let subdir = "";
+  let subdir = '';
   if (spec.dir) {
     if (hasRunAt) {
       throw new AuthoringError(
-        "--dir does not apply to one-time jobs — they always live in cron/one-time/, which is what makes them one-time",
+        '--dir does not apply to one-time jobs — they always live in cron/one-time/, which is what makes them one-time'
       );
     }
     // Absolute paths are REJECTED, not silently re-read as relative: quietly
     // turning "/etc" into "cron/etc" is the same silent reinterpretation of
     // intent this command exists to prevent.
-    if (spec.dir.startsWith("/")) {
+    if (spec.dir.startsWith('/')) {
       throw new AuthoringError(
-        `--dir "${spec.dir}" is absolute — it must be a path relative to cron/, e.g. "email"`,
+        `--dir "${spec.dir}" is absolute — it must be a path relative to cron/, e.g. "email"`
       );
     }
-    subdir = spec.dir.replace(/\/+$/g, "");
-    if (!subdir || subdir.split("/").some((seg) => !/^[a-z0-9][a-z0-9-]*$/.test(seg))) {
+    subdir = spec.dir.replace(/\/+$/g, '');
+    if (!subdir || subdir.split('/').some((seg) => !/^[a-z0-9][a-z0-9-]*$/.test(seg))) {
       throw new AuthoringError(
-        `--dir "${spec.dir}" must be a relative path of lowercase alnum/dash segments, e.g. "email" or "email/inbound"`,
+        `--dir "${spec.dir}" must be a relative path of lowercase alnum/dash segments, e.g. "email" or "email/inbound"`
       );
     }
     if (subdir === ONE_TIME_DIR || subdir.startsWith(`${ONE_TIME_DIR}/`)) {
       throw new AuthoringError(
-        `--dir cannot target cron/${ONE_TIME_DIR}/ — use --at to create a one-time job`,
+        `--dir cannot target cron/${ONE_TIME_DIR}/ — use --at to create a one-time job`
       );
     }
   }
   const relDir = hasRunAt ? ONE_TIME_DIR : subdir;
   const dir = relDir ? join(cronDir, relDir) : cronDir;
   const path = safeChild(cronDir, join(relDir, `${name}.${spec.kind}`));
-  const slug = `${relDir ? `${relDir}/` : ""}${name}-${spec.kind}`;
+  const slug = `${relDir ? `${relDir}/` : ''}${name}-${spec.kind}`;
 
   // Collide across ALL kinds, not just this one: `foo.md` and `foo.sh` are
   // distinct slugs to cronfish but nearly always a mistake by the author.
@@ -417,14 +405,14 @@ export function planNewJob(
       continue;
     }
     throw new AuthoringError(
-      `${relative(cronDir, p)} already exists — pick another name${p === path ? ", or pass --force to overwrite" : ""}`,
+      `${relative(cronDir, p)} already exists — pick another name${p === path ? ', or pass --force to overwrite' : ''}`
     );
   }
 
   const usingPlaceholder = !spec.body || !spec.body.trim();
   if (usingPlaceholder && hasRunAt) {
     throw new AuthoringError(
-      "a one-time job needs a --body (or --body-file): it fires once, at a fixed moment, and a placeholder would burn that moment",
+      'a one-time job needs a --body (or --body-file): it fires once, at a fixed moment, and a placeholder would burn that moment'
     );
   }
   const body = usingPlaceholder ? PLACEHOLDER_BODY[spec.kind] : spec.body!;
@@ -452,7 +440,7 @@ export function planNewJob(
     body,
     enabled,
     description: spec.description,
-    model: spec.kind === "md" ? (spec.model ?? "haiku") : undefined,
+    model: spec.kind === 'md' ? (spec.model ?? 'haiku') : undefined,
     timeout: spec.timeout,
     retries: spec.retries,
     concurrency: spec.concurrency,
@@ -480,16 +468,16 @@ export function planNewJob(
  * genuinely loadable, not merely written.
  */
 export function commitNewJob(cronDir: string, plan: NewJobPlan): void {
-  mkdirSync(join(plan.path, ".."), { recursive: true });
+  mkdirSync(join(plan.path, '..'), { recursive: true });
   const existed = existsSync(plan.path);
-  writeFileSync(plan.path, plan.content, "utf-8");
-  if (plan.kind === "sh") chmodSync(plan.path, 0o755);
+  writeFileSync(plan.path, plan.content, 'utf-8');
+  if (plan.kind === 'sh') chmodSync(plan.path, 0o755);
   try {
     const meta = loadJob(plan.path, plan.slug, cronDir);
     if (plan.oneTime && !meta.oneTime) {
       throw new JobValidationError(
         plan.path,
-        "written as one-time but did not load as one — is cronDir wrong?",
+        'written as one-time but did not load as one — is cronDir wrong?'
       );
     }
   } catch (e) {
@@ -500,7 +488,7 @@ export function commitNewJob(cronDir: string, plan: NewJobPlan): void {
     }
     throw new AuthoringError(
       `cronfish wrote ${plan.relPath} but could not load it back: ${(e as Error).message}\n` +
-        `The file was removed. This is a cronfish bug — please report it with the arguments you used.`,
+        `The file was removed. This is a cronfish bug — please report it with the arguments you used.`
     );
   }
 }

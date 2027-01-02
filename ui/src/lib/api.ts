@@ -1,27 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState } from 'react';
 
-export type InvocationStatus =
-  | "running"
-  | "ok"
-  | "fail"
-  | "timeout"
-  | "crashed";
+export type InvocationStatus = 'running' | 'ok' | 'fail' | 'timeout' | 'crashed';
 
-export type JobState = "active" | "disabled" | "deleted";
+export type JobState = 'active' | 'disabled' | 'deleted';
 
 export interface Job {
   id: number;
   slug: string;
-  kind: "md" | "ts" | "sh" | "py";
+  kind: 'md' | 'ts' | 'sh' | 'py';
   schedule: string;
   enabled: 0 | 1;
   // v2 daemon scheduler fields (null on rows a v2 sync hasn't touched yet).
   state: JobState | null;
-  schedule_kind: "interval" | "cron" | "once" | "manual" | null;
+  schedule_kind: 'interval' | 'cron' | 'once' | 'manual' | null;
   next_run_at: string | null;
   timeout_s: number | null;
   retries: number;
-  concurrency: "skip" | "queue";
+  concurrency: 'skip' | 'queue';
   model: string | null;
   description: string | null;
   last_synced_at: string;
@@ -43,7 +38,7 @@ export interface Invocation {
   finished_at: string | null;
   status: InvocationStatus;
   exit_code: number | null;
-  trigger: "schedule" | "manual" | "retry" | "catchup";
+  trigger: 'schedule' | 'manual' | 'retry' | 'catchup';
   duration_ms: number | null;
   slug?: string;
   result_summary: string | null;

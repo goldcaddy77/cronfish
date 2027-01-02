@@ -9,24 +9,11 @@
 //
 // Anything we can't confidently translate falls back to the raw string.
 
-const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const MON = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function isStar(s: string): boolean {
-  return s === "*";
+  return s === '*';
 }
 
 function isInt(s: string): boolean {
@@ -34,7 +21,7 @@ function isInt(s: string): boolean {
 }
 
 function pad(n: number): string {
-  return n.toString().padStart(2, "0");
+  return n.toString().padStart(2, '0');
 }
 
 function fmtTime(h: number, m: number): string {
@@ -51,7 +38,7 @@ function translateCron(expr: string): string | null {
 
   // every minute
   if (isStar(min) && isStar(hr) && isStar(dom) && isStar(mon) && isStar(dow)) {
-    return "every minute";
+    return 'every minute';
   }
   // every hour at :MM
   if (isInt(min) && isStar(hr) && isStar(dom) && isStar(mon) && isStar(dow)) {
@@ -80,7 +67,7 @@ function translateCron(expr: string): string | null {
 
 export function humanSchedule(raw: string): string {
   const s = raw.trim();
-  if (s === "manual") return "manual";
+  if (s === 'manual') return 'manual';
   if (/^\d+$/.test(s)) return `every ${s}s`;
   // 5-field cron — translate if possible
   if (/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/.test(s)) {

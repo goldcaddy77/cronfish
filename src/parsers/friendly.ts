@@ -35,9 +35,7 @@
 //   "every weekday"      — needs a day-of-week RANGE, which launchd's
 //                          StartCalendarInterval cannot express.
 
-export type FriendlyResult =
-  | { kind: "seconds"; value: number }
-  | { kind: "cron"; expr: string };
+export type FriendlyResult = { kind: 'seconds'; value: number } | { kind: 'cron'; expr: string };
 
 const SINGULAR_SECONDS: Record<string, number> = {
   second: 1,
@@ -85,9 +83,7 @@ export const FRIENDLY_FORMS = [
  * Parse a wall-clock time of day into {hour, minute}, or null.
  * Accepts: "9", "09", "9:30", "09:05", "9am", "9 am", "3pm", "12:15am".
  */
-export function parseTimeOfDay(
-  input: string,
-): { hour: number; minute: number } | null {
+export function parseTimeOfDay(input: string): { hour: number; minute: number } | null {
   const m = input
     .trim()
     .toLowerCase()
@@ -99,7 +95,7 @@ export function parseTimeOfDay(
   if (minute > 59) return null;
   if (meridiem) {
     if (hour < 1 || hour > 12) return null;
-    if (meridiem === "am") hour = hour === 12 ? 0 : hour;
+    if (meridiem === 'am') hour = hour === 12 ? 0 : hour;
     else hour = hour === 12 ? 12 : hour + 12;
   } else if (hour > 23) {
     return null;
@@ -108,9 +104,9 @@ export function parseTimeOfDay(
 }
 
 export function parseFriendly(input: string): FriendlyResult | null {
-  const s = input.trim().toLowerCase().replace(/\s+/g, " ");
-  if (!s.startsWith("every ")) return null;
-  const rest = s.slice("every ".length).trim();
+  const s = input.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!s.startsWith('every ')) return null;
+  const rest = s.slice('every '.length).trim();
 
   // --- calendar forms: "<period> at <time>" ---
   const at = rest.match(/^(.+?)\s+at\s+(.+)$/);
@@ -119,40 +115,38 @@ export function parseFriendly(input: string): FriendlyResult | null {
     const timeRaw = at[2].trim();
 
     // "every hour at :15" → minute-past-the-hour.
-    if (period === "hour") {
+    if (period === 'hour') {
       const mm = timeRaw.match(/^:?(\d{1,2})$/);
       if (!mm) return null;
       const minute = parseInt(mm[1], 10);
       if (minute > 59) return null;
-      return { kind: "cron", expr: `${minute} * * * *` };
+      return { kind: 'cron', expr: `${minute} * * * *` };
     }
 
     const tod = parseTimeOfDay(timeRaw);
     if (!tod) return null;
 
-    if (period === "day") {
-      return { kind: "cron", expr: `${tod.minute} ${tod.hour} * * *` };
+    if (period === 'day') {
+      return { kind: 'cron', expr: `${tod.minute} ${tod.hour} * * *` };
     }
     const dow = DAY_NAMES[period];
     if (dow !== undefined) {
-      return { kind: "cron", expr: `${tod.minute} ${tod.hour} * * ${dow}` };
+      return { kind: 'cron', expr: `${tod.minute} ${tod.hour} * * ${dow}` };
     }
     return null;
   }
 
   // --- interval forms: "every [N] <unit>" ---
   if (SINGULAR_SECONDS[rest] !== undefined) {
-    return { kind: "seconds", value: SINGULAR_SECONDS[rest] };
+    return { kind: 'seconds', value: SINGULAR_SECONDS[rest] };
   }
 
-  const m = rest.match(
-    /^(\d+)\s+(second|seconds|minute|minutes|hour|hours|day|days)$/,
-  );
+  const m = rest.match(/^(\d+)\s+(second|seconds|minute|minutes|hour|hours|day|days)$/);
   if (!m) return null;
   const n = parseInt(m[1], 10);
   if (!Number.isFinite(n) || n < 1) return null;
-  const unit = m[2].replace(/s$/, "");
+  const unit = m[2].replace(/s$/, '');
   const sec = UNIT_SECONDS[unit];
   if (!sec) return null;
-  return { kind: "seconds", value: n * sec };
+  return { kind: 'seconds', value: n * sec };
 }

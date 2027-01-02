@@ -13,8 +13,8 @@
 // touching a bun:sqlite handle directly. `raw` stays available for the SQLite
 // migration-mechanics tests only.
 
-import { Database } from "bun:sqlite";
-import { PostgresStore, SqliteStore, type CronStore } from "../../src/store/index.ts";
+import { Database } from 'bun:sqlite';
+import { PostgresStore, SqliteStore, type CronStore } from '../../src/store/index.ts';
 
 // Neutral seed/read helpers the shared suite uses, implemented per dialect so
 // no test speaks SQL for a specific backend.
@@ -29,23 +29,14 @@ export interface StoreKit {
       status: string;
       durationMs?: number | null;
       trigger?: string;
-    },
+    }
   ): Promise<void>;
   // Typed reads used by the assertions (return the exact JS shapes the SQLite
   // path produced — numbers as numbers, nulls as null).
-  jobFields(
-    slug: string,
-    cols: string[],
-  ): Promise<Record<string, unknown> | null>;
+  jobFields(slug: string, cols: string[]): Promise<Record<string, unknown> | null>;
   listJobStates(): Promise<{ slug: string; state: string }[]>;
-  runRequestFields(
-    id: number,
-    cols: string[],
-  ): Promise<Record<string, unknown> | null>;
-  invocationFields(
-    id: number,
-    cols: string[],
-  ): Promise<Record<string, unknown> | null>;
+  runRequestFields(id: number, cols: string[]): Promise<Record<string, unknown> | null>;
+  invocationFields(id: number, cols: string[]): Promise<Record<string, unknown> | null>;
   // Age a run request's requested_at so the expiry-window test can fire it.
   ageRunRequest(id: number, requestedAt: string): Promise<void>;
 
@@ -53,18 +44,12 @@ export interface StoreKit {
   // A raw job insert with an explicit state/schedule — bypasses upsertJob so a
   // test can seed a 'deleted' job or an exact schedule string. Returns the id.
   addJob(slug: string, state: string, nowIso: string): Promise<number>;
-  addInvocation(
-    jobId: number,
-    startedAtIso: string,
-    status: string,
-  ): Promise<number>;
-  addRunRequest(
-    jobId: number,
-    requestedAtIso: string,
-    invId: number | null,
-  ): Promise<number>;
+  addInvocation(jobId: number, startedAtIso: string, status: string): Promise<number>;
+  addRunRequest(jobId: number, requestedAtIso: string, invId: number | null): Promise<number>;
   addMissedAlert(jobId: number, atIso: string): Promise<void>;
-  count(table: "cron_invocations" | "cron_run_requests" | "cron_missed_alerts" | "cron_jobs"): Promise<number>;
+  count(
+    table: 'cron_invocations' | 'cron_run_requests' | 'cron_missed_alerts' | 'cron_jobs'
+  ): Promise<number>;
   // The two ad-hoc joins the prune tests assert on.
   invocationSlugs(): Promise<string[]>;
   invocationIds(): Promise<number[]>;
@@ -95,13 +80,13 @@ function sqliteKit(db: Database): StoreKit {
       db.prepare(
         `INSERT INTO cron_invocations
            (job_id, started_at, finished_at, status, trigger, log_path, duration_ms)
-         VALUES ($job_id, $started_at, $finished_at, $status, $trigger, '/tmp/x.log', $duration_ms)`,
+         VALUES ($job_id, $started_at, $finished_at, $status, $trigger, '/tmp/x.log', $duration_ms)`
       ).run({
         $job_id: jobId,
         $started_at: opts.startedAt,
-        $finished_at: opts.status === "running" ? null : opts.startedAt,
+        $finished_at: opts.status === 'running' ? null : opts.startedAt,
         $status: opts.status,
-        $trigger: opts.trigger ?? "schedule",
+        $trigger: opts.trigger ?? 'schedule',
         $duration_ms: opts.durationMs ?? null,
       });
     },
@@ -109,22 +94,21 @@ function sqliteKit(db: Database): StoreKit {
       assertCols(cols);
       return (
         (db
-          .query(`SELECT ${cols.join(", ")} FROM cron_jobs WHERE slug = $slug`)
+          .query(`SELECT ${cols.join(', ')} FROM cron_jobs WHERE slug = $slug`)
           .get({ $slug: slug }) as Record<string, unknown> | undefined) ?? null
       );
     },
     async listJobStates() {
-      return db
-        .query("SELECT slug, state FROM cron_jobs ORDER BY slug")
-        .all() as { slug: string; state: string }[];
+      return db.query('SELECT slug, state FROM cron_jobs ORDER BY slug').all() as {
+        slug: string;
+        state: string;
+      }[];
     },
     async runRequestFields(id, cols) {
       assertCols(cols);
       return (
         (db
-          .query(
-            `SELECT ${cols.join(", ")} FROM cron_run_requests WHERE id = $id`,
-          )
+          .query(`SELECT ${cols.join(', ')} FROM cron_run_requests WHERE id = $id`)
           .get({ $id: id }) as Record<string, unknown> | undefined) ?? null
       );
     },
@@ -132,22 +116,21 @@ function sqliteKit(db: Database): StoreKit {
       assertCols(cols);
       return (
         (db
-          .query(
-            `SELECT ${cols.join(", ")} FROM cron_invocations WHERE id = $id`,
-          )
+          .query(`SELECT ${cols.join(', ')} FROM cron_invocations WHERE id = $id`)
           .get({ $id: id }) as Record<string, unknown> | undefined) ?? null
       );
     },
     async ageRunRequest(id, requestedAt) {
-      db.prepare(
-        "UPDATE cron_run_requests SET requested_at = $t WHERE id = $id",
-      ).run({ $t: requestedAt, $id: id });
+      db.prepare('UPDATE cron_run_requests SET requested_at = $t WHERE id = $id').run({
+        $t: requestedAt,
+        $id: id,
+      });
     },
     async addJob(slug, state, now) {
       const res = db
         .prepare(
           `INSERT INTO cron_jobs (slug, kind, schedule, enabled, last_synced_at, state)
-           VALUES ($slug, 'md', 'every 30 seconds', 1, $now, $state)`,
+           VALUES ($slug, 'md', 'every 30 seconds', 1, $now, $state)`
         )
         .run({ $slug: slug, $now: now, $state: state });
       return Number(res.lastInsertRowid);
@@ -156,7 +139,7 @@ function sqliteKit(db: Database): StoreKit {
       const res = db
         .prepare(
           `INSERT INTO cron_invocations (job_id, started_at, status, trigger, log_path)
-           VALUES ($job, $started, $status, 'schedule', '/tmp/x.log')`,
+           VALUES ($job, $started, $status, 'schedule', '/tmp/x.log')`
         )
         .run({ $job: jobId, $started: startedAt, $status: status });
       return Number(res.lastInsertRowid);
@@ -165,7 +148,7 @@ function sqliteKit(db: Database): StoreKit {
       const res = db
         .prepare(
           `INSERT INTO cron_run_requests (job_id, trigger, requested_at, invocation_id)
-           VALUES ($job, 'manual', $at, $inv)`,
+           VALUES ($job, 'manual', $at, $inv)`
         )
         .run({ $job: jobId, $at: requestedAt, $inv: invId });
       return Number(res.lastInsertRowid);
@@ -173,33 +156,29 @@ function sqliteKit(db: Database): StoreKit {
     async addMissedAlert(jobId, at) {
       db.prepare(
         `INSERT INTO cron_missed_alerts (job_id, expected_at, fired_at)
-         VALUES ($job, $at, $at)`,
+         VALUES ($job, $at, $at)`
       ).run({ $job: jobId, $at: at });
     },
     async count(table) {
-      return (
-        db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }
-      ).n;
+      return (db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
     },
     async invocationSlugs() {
       return (
         db
-          .query(
-            `SELECT j.slug FROM cron_invocations i JOIN cron_jobs j ON j.id = i.job_id`,
-          )
+          .query(`SELECT j.slug FROM cron_invocations i JOIN cron_jobs j ON j.id = i.job_id`)
           .all() as { slug: string }[]
       ).map((r) => r.slug);
     },
     async invocationIds() {
       return (
-        db.query("SELECT id FROM cron_invocations ORDER BY id").all() as {
+        db.query('SELECT id FROM cron_invocations ORDER BY id').all() as {
           id: number;
         }[]
       ).map((r) => r.id);
     },
     async runRequestInvocationId(id) {
       const row = db
-        .query("SELECT invocation_id FROM cron_run_requests WHERE id = $id")
+        .query('SELECT invocation_id FROM cron_run_requests WHERE id = $id')
         .get({ $id: id }) as { invocation_id: number | null } | undefined;
       return row?.invocation_id ?? null;
     },
@@ -209,8 +188,8 @@ function sqliteKit(db: Database): StoreKit {
 // An in-memory SQLite store with the exact WAL-less :memory: setup the real
 // openStore uses (foreign_keys ON, migrated to head).
 export const sqliteMemoryFactory: StoreFactory = async () => {
-  const db = new Database(":memory:");
-  db.exec("PRAGMA foreign_keys = ON");
+  const db = new Database(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
   const store = new SqliteStore(db);
   await store.migrate();
   return {
@@ -241,36 +220,28 @@ function newBunSql(url: string): BunSqlLike {
 // tests read. Column → coercer map keeps the neutral reads shape-identical to
 // SQLite's.
 const PG_NUMERIC_COLS = new Set([
-  "attempt",
-  "duration_ms",
-  "invocation_id",
-  "file_size",
-  "id",
-  "job_id",
+  'attempt',
+  'duration_ms',
+  'invocation_id',
+  'file_size',
+  'id',
+  'job_id',
 ]);
-function coercePgRow(
-  row: Record<string, unknown> | undefined,
-): Record<string, unknown> | null {
+function coercePgRow(row: Record<string, unknown> | undefined): Record<string, unknown> | null {
   if (!row) return null;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(row)) {
-    out[k] =
-      PG_NUMERIC_COLS.has(k) && v !== null && v !== undefined
-        ? Number(v)
-        : v;
+    out[k] = PG_NUMERIC_COLS.has(k) && v !== null && v !== undefined ? Number(v) : v;
   }
   return out;
 }
 
 function pgKit(sql: BunSqlLike, schema: string): StoreKit {
   const s = `"${schema}"`;
-  const sel = (table: string, cols: string[], id: number, idcol = "id") => {
+  const sel = (table: string, cols: string[], id: number, idcol = 'id') => {
     assertCols(cols);
     return sql
-      .unsafe(
-        `SELECT ${cols.join(", ")} FROM ${s}.${table} WHERE ${idcol} = $1`,
-        [id],
-      )
+      .unsafe(`SELECT ${cols.join(', ')} FROM ${s}.${table} WHERE ${idcol} = $1`, [id])
       .then((rows) => coercePgRow(rows[0]));
   };
   return {
@@ -282,44 +253,42 @@ function pgKit(sql: BunSqlLike, schema: string): StoreKit {
         [
           jobId,
           opts.startedAt,
-          opts.status === "running" ? null : opts.startedAt,
+          opts.status === 'running' ? null : opts.startedAt,
           opts.status,
-          opts.trigger ?? "schedule",
+          opts.trigger ?? 'schedule',
           opts.durationMs ?? null,
-        ],
+        ]
       );
     },
     async jobFields(slug, cols) {
       assertCols(cols);
       const rows = await sql.unsafe(
-        `SELECT ${cols.join(", ")} FROM ${s}.cron_jobs WHERE slug = $1`,
-        [slug],
+        `SELECT ${cols.join(', ')} FROM ${s}.cron_jobs WHERE slug = $1`,
+        [slug]
       );
       return coercePgRow(rows[0]);
     },
     async listJobStates() {
-      const rows = await sql.unsafe(
-        `SELECT slug, state FROM ${s}.cron_jobs ORDER BY slug`,
-      );
+      const rows = await sql.unsafe(`SELECT slug, state FROM ${s}.cron_jobs ORDER BY slug`);
       return rows as { slug: string; state: string }[];
     },
     runRequestFields(id, cols) {
-      return sel("cron_run_requests", cols, id);
+      return sel('cron_run_requests', cols, id);
     },
     invocationFields(id, cols) {
-      return sel("cron_invocations", cols, id);
+      return sel('cron_invocations', cols, id);
     },
     async ageRunRequest(id, requestedAt) {
-      await sql.unsafe(
-        `UPDATE ${s}.cron_run_requests SET requested_at = $1 WHERE id = $2`,
-        [requestedAt, id],
-      );
+      await sql.unsafe(`UPDATE ${s}.cron_run_requests SET requested_at = $1 WHERE id = $2`, [
+        requestedAt,
+        id,
+      ]);
     },
     async addJob(slug, state, now) {
       const rows = await sql.unsafe(
         `INSERT INTO ${s}.cron_jobs (slug, kind, schedule, enabled, last_synced_at, state)
          VALUES ($1, 'md', 'every 30 seconds', 1, $2, $3) RETURNING id`,
-        [slug, now, state],
+        [slug, now, state]
       );
       return Number(rows[0]!.id);
     },
@@ -327,7 +296,7 @@ function pgKit(sql: BunSqlLike, schema: string): StoreKit {
       const rows = await sql.unsafe(
         `INSERT INTO ${s}.cron_invocations (job_id, started_at, status, trigger, log_path)
          VALUES ($1, $2, $3, 'schedule', '/tmp/x.log') RETURNING id`,
-        [jobId, startedAt, status],
+        [jobId, startedAt, status]
       );
       return Number(rows[0]!.id);
     },
@@ -335,7 +304,7 @@ function pgKit(sql: BunSqlLike, schema: string): StoreKit {
       const rows = await sql.unsafe(
         `INSERT INTO ${s}.cron_run_requests (job_id, trigger, requested_at, invocation_id)
          VALUES ($1, 'manual', $2, $3) RETURNING id`,
-        [jobId, requestedAt, invId],
+        [jobId, requestedAt, invId]
       );
       return Number(rows[0]!.id);
     },
@@ -343,31 +312,27 @@ function pgKit(sql: BunSqlLike, schema: string): StoreKit {
       await sql.unsafe(
         `INSERT INTO ${s}.cron_missed_alerts (job_id, expected_at, fired_at)
          VALUES ($1, $2, $2)`,
-        [jobId, at],
+        [jobId, at]
       );
     },
     async count(table) {
-      const rows = await sql.unsafe(
-        `SELECT COUNT(*) AS n FROM ${s}.${table}`,
-      );
+      const rows = await sql.unsafe(`SELECT COUNT(*) AS n FROM ${s}.${table}`);
       return Number(rows[0]!.n);
     },
     async invocationSlugs() {
       const rows = await sql.unsafe(
-        `SELECT j.slug FROM ${s}.cron_invocations i JOIN ${s}.cron_jobs j ON j.id = i.job_id`,
+        `SELECT j.slug FROM ${s}.cron_invocations i JOIN ${s}.cron_jobs j ON j.id = i.job_id`
       );
       return rows.map((r) => r.slug as string);
     },
     async invocationIds() {
-      const rows = await sql.unsafe(
-        `SELECT id FROM ${s}.cron_invocations ORDER BY id`,
-      );
+      const rows = await sql.unsafe(`SELECT id FROM ${s}.cron_invocations ORDER BY id`);
       return rows.map((r) => Number(r.id));
     },
     async runRequestInvocationId(id) {
       const rows = await sql.unsafe(
         `SELECT invocation_id FROM ${s}.cron_run_requests WHERE id = $1`,
-        [id],
+        [id]
       );
       const v = rows[0]?.invocation_id;
       return v === null || v === undefined ? null : Number(v);
@@ -382,16 +347,14 @@ function pgKit(sql: BunSqlLike, schema: string): StoreKit {
 // A URL that is set but unreachable throws: a typo or a stopped server must
 // fail the run, not pass it green with the Postgres tests skipped.
 export async function resolvePgUrl(
-  url: string | undefined = process.env.CRONFISH_TEST_PG_URL,
+  url: string | undefined = process.env.CRONFISH_TEST_PG_URL
 ): Promise<string | null> {
   if (!url) return null;
   const sql = newBunSql(url);
   try {
-    await sql.unsafe("SELECT 1");
+    await sql.unsafe('SELECT 1');
   } catch (e) {
-    throw new Error(
-      `CRONFISH_TEST_PG_URL is set but unreachable: ${(e as Error).message}`,
-    );
+    throw new Error(`CRONFISH_TEST_PG_URL is set but unreachable: ${(e as Error).message}`);
   } finally {
     await sql.end().catch(() => {});
   }
@@ -399,10 +362,7 @@ export async function resolvePgUrl(
 }
 
 // Poll `check` until it holds or `timeoutMs` passes. Returns the last result.
-export async function waitFor(
-  check: () => Promise<boolean>,
-  timeoutMs = 5000,
-): Promise<boolean> {
+export async function waitFor(check: () => Promise<boolean>, timeoutMs = 5000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     if (await check()) return true;
@@ -443,16 +403,14 @@ function makePgFactory(url: string): StoreFactory {
 
 // Build BACKENDS once at module load. `describe.each` needs the array
 // synchronously, so we resolve Postgres availability with a top-level await.
-const BACKENDS_LIST: [string, StoreFactory][] = [["sqlite", sqliteMemoryFactory]];
+const BACKENDS_LIST: [string, StoreFactory][] = [['sqlite', sqliteMemoryFactory]];
 
 const pgUrl = await resolvePgUrl();
 if (pgUrl) {
-  BACKENDS_LIST.push(["postgres", makePgFactory(pgUrl)]);
+  BACKENDS_LIST.push(['postgres', makePgFactory(pgUrl)]);
 } else {
   // One line so a run without Postgres is self-explanatory, not silently sqlite-only.
-  console.log(
-    "[store-harness] CRONFISH_TEST_PG_URL not set; skipping postgres backend tests.",
-  );
+  console.log('[store-harness] CRONFISH_TEST_PG_URL not set; skipping postgres backend tests.');
 }
 
 export const BACKENDS: [string, StoreFactory][] = BACKENDS_LIST;

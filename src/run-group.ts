@@ -16,7 +16,7 @@
 // alive must be the same process the runner saw: same start time. A record
 // without a start time is never signalled.
 
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 export interface RunGroupRecord {
   runnerPid: number;
@@ -36,13 +36,13 @@ export function groupRecordPath(logPath: string): string {
 // Whole seconds: enough to tell a reused pid from the original.
 export function processStartTime(pid: number): string | null {
   try {
-    const p = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], {
-      stdout: "pipe",
-      stderr: "ignore",
+    const p = Bun.spawnSync(['ps', '-o', 'lstart=', '-p', String(pid)], {
+      stdout: 'pipe',
+      stderr: 'ignore',
     });
     if (p.exitCode !== 0) return null;
     const out = new TextDecoder().decode(p.stdout).trim();
-    return out === "" ? null : out;
+    return out === '' ? null : out;
   } catch {
     return null;
   }
@@ -53,7 +53,7 @@ export function isPidAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -69,7 +69,7 @@ export function isGroupAlive(pgid: number): boolean {
 }
 
 export function writeGroupRecord(path: string, rec: RunGroupRecord): void {
-  writeFileSync(path, JSON.stringify(rec), "utf-8");
+  writeFileSync(path, JSON.stringify(rec), 'utf-8');
 }
 
 export function removeGroupRecord(path: string): void {
@@ -80,15 +80,15 @@ export function removeGroupRecord(path: string): void {
 
 export function readGroupRecord(path: string): RunGroupRecord | null {
   try {
-    const o = JSON.parse(readFileSync(path, "utf-8")) as Partial<RunGroupRecord>;
+    const o = JSON.parse(readFileSync(path, 'utf-8')) as Partial<RunGroupRecord>;
     if (!Number.isInteger(o.pgid) || (o.pgid as number) <= 1) return null;
     if (!Number.isInteger(o.runnerPid)) return null;
     return {
       runnerPid: o.runnerPid as number,
-      runnerStart: typeof o.runnerStart === "string" ? o.runnerStart : null,
+      runnerStart: typeof o.runnerStart === 'string' ? o.runnerStart : null,
       pgid: o.pgid as number,
-      pgidStart: typeof o.pgidStart === "string" ? o.pgidStart : null,
-      bootStart: typeof o.bootStart === "string" ? o.bootStart : null,
+      pgidStart: typeof o.pgidStart === 'string' ? o.pgidStart : null,
+      bootStart: typeof o.bootStart === 'string' ? o.bootStart : null,
     };
   } catch {
     return null;
@@ -110,10 +110,7 @@ const REAL_PROBE: GroupProbe = {
 };
 
 // Is the runner that wrote this record still the same live process?
-export function runnerIsAlive(
-  rec: RunGroupRecord,
-  probe: GroupProbe = REAL_PROBE,
-): boolean {
+export function runnerIsAlive(rec: RunGroupRecord, probe: GroupProbe = REAL_PROBE): boolean {
   if (!probe.isPidAlive(rec.runnerPid)) return false;
   // Without a recorded start time the pid cannot be told from a reused one;
   // read it as dead so a hung job is not left running for good.
@@ -122,10 +119,7 @@ export function runnerIsAlive(
 }
 
 // True only when the recorded group is alive and is the run's own.
-export function groupBelongsToRun(
-  rec: RunGroupRecord,
-  probe: GroupProbe = REAL_PROBE,
-): boolean {
+export function groupBelongsToRun(rec: RunGroupRecord, probe: GroupProbe = REAL_PROBE): boolean {
   if (!probe.isGroupAlive(rec.pgid)) return false;
   if (rec.pgidStart === null) return false; // cannot prove it is the same
   if (!probe.isPidAlive(rec.pgid)) {
@@ -136,7 +130,7 @@ export function groupBelongsToRun(
   return probe.startOf(rec.pgid) === rec.pgidStart;
 }
 
-export type KillOutcome = "killed" | "not-the-runs-group";
+export type KillOutcome = 'killed' | 'not-the-runs-group';
 
 // SIGTERM the group, wait up to `graceMs` for it to empty, then SIGKILL
 // whatever is left. Re-checks ownership before each signal.
@@ -144,12 +138,11 @@ export async function killRunGroup(
   rec: RunGroupRecord,
   graceMs: number,
   probe: GroupProbe = REAL_PROBE,
-  signal: (pgid: number, sig: NodeJS.Signals) => void = (g, s) =>
-    process.kill(-g, s),
+  signal: (pgid: number, sig: NodeJS.Signals) => void = (g, s) => process.kill(-g, s)
 ): Promise<KillOutcome> {
-  if (!groupBelongsToRun(rec, probe)) return "not-the-runs-group";
+  if (!groupBelongsToRun(rec, probe)) return 'not-the-runs-group';
   try {
-    signal(rec.pgid, "SIGTERM");
+    signal(rec.pgid, 'SIGTERM');
   } catch {}
   const deadline = Date.now() + graceMs;
   while (probe.isGroupAlive(rec.pgid) && Date.now() < deadline) {
@@ -157,8 +150,8 @@ export async function killRunGroup(
   }
   if (groupBelongsToRun(rec, probe)) {
     try {
-      signal(rec.pgid, "SIGKILL");
+      signal(rec.pgid, 'SIGKILL');
     } catch {}
   }
-  return "killed";
+  return 'killed';
 }

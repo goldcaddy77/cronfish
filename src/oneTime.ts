@@ -20,20 +20,20 @@ import {
   writeFileSync,
   writeSync,
   fsyncSync,
-} from "node:fs";
-import { createHash } from "node:crypto";
-import { homedir } from "node:os";
-import { basename, join } from "node:path";
-import { dlopen, FFIType, suffix } from "bun:ffi";
+} from 'node:fs';
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
+import { dlopen, FFIType, suffix } from 'bun:ffi';
 
 // --- Constants ---
 
 export const DEFAULT_GRACE_SECONDS = 300; // 5 min
-export const ONE_TIME_DIR = "one-time"; // relative to cron/
-export const ERRORS_DIR = ".errors"; // relative to cron/
+export const ONE_TIME_DIR = 'one-time'; // relative to cron/
+export const ERRORS_DIR = '.errors'; // relative to cron/
 
 export function archiveDir(): string {
-  return join(homedir(), "Library", "Application Support", "cronfish", "done");
+  return join(homedir(), 'Library', 'Application Support', 'cronfish', 'done');
 }
 
 export function errorsDir(cronDir: string): string {
@@ -41,7 +41,7 @@ export function errorsDir(cronDir: string): string {
 }
 
 export function isOneTimePath(cronDir: string, absPath: string): boolean {
-  const prefix = join(cronDir, ONE_TIME_DIR) + "/";
+  const prefix = join(cronDir, ONE_TIME_DIR) + '/';
   return absPath.startsWith(prefix);
 }
 
@@ -50,14 +50,18 @@ export function isOneTimePath(cronDir: string, absPath: string): boolean {
 // Absolute ISO (any Date-parseable string) OR relative `+N{s,m,h,d}` against
 // the file's mtime. Returns epoch ms.
 export function parseRunAt(input: unknown, mtimeMs: number): number {
-  if (typeof input === "number") {
+  if (typeof input === 'number') {
     if (!Number.isFinite(input) || input <= 0) {
-      throw new Error(`run_at: numeric value must be a positive unix-seconds timestamp, got ${input}`);
+      throw new Error(
+        `run_at: numeric value must be a positive unix-seconds timestamp, got ${input}`
+      );
     }
     return input * 1000;
   }
-  if (typeof input !== "string") {
-    throw new Error(`run_at: must be an ISO timestamp string or "+N{s,m,h,d}", got ${typeof input}`);
+  if (typeof input !== 'string') {
+    throw new Error(
+      `run_at: must be an ISO timestamp string or "+N{s,m,h,d}", got ${typeof input}`
+    );
   }
   const s = input.trim();
   if (!s) throw new Error(`run_at: empty value`);
@@ -77,22 +81,22 @@ export function parseRunAt(input: unknown, mtimeMs: number): number {
 // --- Status resolution ---
 
 export type OneTimeStatus =
-  | { kind: "executed" } // executed_at already set → skip install
-  | { kind: "fire-now" } // within grace, fire on bootstrap
-  | { kind: "scheduled"; minute: number; hour: number; day: number; month: number } // future calendar match
-  | { kind: "past-grace"; reason: string };
+  | { kind: 'executed' } // executed_at already set → skip install
+  | { kind: 'fire-now' } // within grace, fire on bootstrap
+  | { kind: 'scheduled'; minute: number; hour: number; day: number; month: number } // future calendar match
+  | { kind: 'past-grace'; reason: string };
 
 export function resolveOneTime(
   runAtMs: number,
   graceSeconds: number,
   nowMs: number,
-  executedAt: string | undefined,
+  executedAt: string | undefined
 ): OneTimeStatus {
-  if (executedAt) return { kind: "executed" };
+  if (executedAt) return { kind: 'executed' };
   const ageMs = nowMs - runAtMs;
   if (ageMs > graceSeconds * 1000) {
     return {
-      kind: "past-grace",
+      kind: 'past-grace',
       reason:
         `run_at=${new Date(runAtMs).toISOString()} + grace=${graceSeconds}s` +
         ` elapsed at ${new Date(runAtMs + graceSeconds * 1000).toISOString()},` +
@@ -100,11 +104,11 @@ export function resolveOneTime(
     };
   }
   if (ageMs >= -1000) {
-    return { kind: "fire-now" };
+    return { kind: 'fire-now' };
   }
   const d = new Date(runAtMs);
   return {
-    kind: "scheduled",
+    kind: 'scheduled',
     minute: d.getMinutes(),
     hour: d.getHours(),
     day: d.getDate(),
@@ -129,21 +133,17 @@ export function resolveOneTime(
 //      recurring). Class "run" = a one-shot runtime failure that is NOT
 //      re-detected at sync, so it persists until `cronfish errors --clear`.
 
-export type SentinelClass = "sync" | "run";
+export type SentinelClass = 'sync' | 'run';
 
-const SENTINEL_EXT = ".cronfish.txt";
+const SENTINEL_EXT = '.cronfish.txt';
 
 function safeSlug(slug: string): string {
-  return slug.replace(/[^A-Za-z0-9._-]/g, "_");
+  return slug.replace(/[^A-Za-z0-9._-]/g, '_');
 }
 
 // Deterministic dedup key: same (slug, reason) → same filename → overwrite.
-export function sentinelFilename(
-  slug: string,
-  reason: string,
-  cls: SentinelClass,
-): string {
-  const hash = createHash("sha1").update(reason).digest("hex").slice(0, 8);
+export function sentinelFilename(slug: string, reason: string, cls: SentinelClass): string {
+  const hash = createHash('sha1').update(reason).digest('hex').slice(0, 8);
   return `${safeSlug(slug)}--${hash}.${cls}${SENTINEL_EXT}`;
 }
 
@@ -151,16 +151,13 @@ export function writeSentinel(
   cronDir: string,
   slug: string,
   reason: string,
-  cls: SentinelClass = "run",
+  cls: SentinelClass = 'run'
 ): string {
   const dir = errorsDir(cronDir);
   mkdirSync(dir, { recursive: true });
   const path = join(dir, sentinelFilename(slug, reason, cls));
-  const body =
-    `slug: ${slug}\n` +
-    `at: ${new Date().toISOString()}\n` +
-    `reason:\n${reason}\n`;
-  writeFileSync(path, body, "utf-8");
+  const body = `slug: ${slug}\n` + `at: ${new Date().toISOString()}\n` + `reason:\n${reason}\n`;
+  writeFileSync(path, body, 'utf-8');
   return path;
 }
 
@@ -168,7 +165,7 @@ export function writeSentinel(
 export function listSentinels(cronDir: string): string[] {
   const dir = errorsDir(cronDir);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((f) => f.endsWith(".txt"));
+  return readdirSync(dir).filter((f) => f.endsWith('.txt'));
 }
 
 // Remove sentinels. With no slug, clears the whole folder (cronfish-owned
@@ -180,7 +177,7 @@ export function clearSentinels(cronDir: string, slug?: string): number {
   const prefix = slug ? `${safeSlug(slug)}--` : null;
   let n = 0;
   for (const f of readdirSync(dir)) {
-    if (!f.endsWith(".txt")) continue;
+    if (!f.endsWith('.txt')) continue;
     if (prefix && !f.startsWith(prefix)) continue;
     try {
       rmSync(join(dir, f));
@@ -194,10 +191,7 @@ export function clearSentinels(cronDir: string, slug?: string): number {
 // cronfish "sync" sentinel whose filename was NOT (re)written this run —
 // i.e. the error it recorded no longer occurs. "run"-class and foreign
 // files are never touched here.
-export function reapStaleSentinels(
-  cronDir: string,
-  keep: Set<string>,
-): number {
+export function reapStaleSentinels(cronDir: string, keep: Set<string>): number {
   const dir = errorsDir(cronDir);
   if (!existsSync(dir)) return 0;
   const suffix = `.sync${SENTINEL_EXT}`;
@@ -255,7 +249,7 @@ export interface FlockHandle {
 export function tryFlockExclusive(path: string): FlockHandle | null {
   let fd: number;
   try {
-    fd = openSync(path, "r+");
+    fd = openSync(path, 'r+');
   } catch {
     return null;
   }
@@ -287,9 +281,9 @@ export function releaseFlock(h: FlockHandle): void {
 export function setTsExecutedAt(source: string, iso: string): string {
   const open = source.search(/\bconfig\b\s*(?::\s*[^=]+)?=\s*\{/);
   if (open < 0) {
-    throw new Error("TS one-time job has no top-level `config = { ... }` block");
+    throw new Error('TS one-time job has no top-level `config = { ... }` block');
   }
-  const startBody = source.indexOf("{", open) + 1;
+  const startBody = source.indexOf('{', open) + 1;
   let depth = 1;
   let inStr: string | null = null;
   let endBody = -1;
@@ -297,15 +291,15 @@ export function setTsExecutedAt(source: string, iso: string): string {
     const c = source[i];
     const prev = source[i - 1];
     if (inStr) {
-      if (c === inStr && prev !== "\\") inStr = null;
+      if (c === inStr && prev !== '\\') inStr = null;
       continue;
     }
-    if (c === '"' || c === "'" || c === "`") {
+    if (c === '"' || c === "'" || c === '`') {
       inStr = c;
       continue;
     }
-    if (c === "{") depth++;
-    else if (c === "}") {
+    if (c === '{') depth++;
+    else if (c === '}') {
       depth--;
       if (depth === 0) {
         endBody = i;
@@ -313,7 +307,7 @@ export function setTsExecutedAt(source: string, iso: string): string {
       }
     }
   }
-  if (endBody < 0) throw new Error("TS config block is unbalanced");
+  if (endBody < 0) throw new Error('TS config block is unbalanced');
   const head = source.slice(0, startBody);
   const body = source.slice(startBody, endBody);
   const tail = source.slice(endBody);
@@ -332,7 +326,7 @@ export function setTsExecutedAt(source: string, iso: string): string {
 export function archiveOneTime(srcPath: string): string {
   const dir = archiveDir();
   mkdirSync(dir, { recursive: true });
-  const ts = new Date().toISOString().replace(/[:.]/g, "-");
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const name = `${ts}-${basename(srcPath)}`;
   const dest = join(dir, name);
   renameSync(srcPath, dest);
@@ -342,7 +336,7 @@ export function archiveOneTime(srcPath: string): string {
 // --- fsync helper for executed_at writes ---
 
 export function writeAndFsync(path: string, contents: string): void {
-  const fd = openSync(path, "w");
+  const fd = openSync(path, 'w');
   try {
     writeSync(fd, contents);
     fsyncSync(fd);
@@ -360,5 +354,5 @@ export function fileExists(path: string): boolean {
 }
 
 export function readUtf8(path: string): string {
-  return readFileSync(path, "utf-8");
+  return readFileSync(path, 'utf-8');
 }

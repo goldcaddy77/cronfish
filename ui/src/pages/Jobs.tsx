@@ -1,6 +1,6 @@
-import { useLocation } from "wouter";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
+import { useLocation } from 'wouter';
+import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
   TableBody,
@@ -8,14 +8,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
-import { StatusBadge } from "@/components/StatusBadge";
-import { useFetch, type Job } from "@/lib/api";
-import { fmtDuration, fmtRelative } from "@/lib/fmt";
-import { humanSchedule } from "@/lib/schedule";
+} from '@/components/ui/table';
+import { StatusBadge } from '@/components/StatusBadge';
+import { useFetch, type Job } from '@/lib/api';
+import { fmtDuration, fmtRelative } from '@/lib/fmt';
+import { humanSchedule } from '@/lib/schedule';
 
 export function JobsPage(): React.ReactElement {
-  const { data, loading, error } = useFetch<Job[]>("/api/jobs");
+  const { data, loading, error } = useFetch<Job[]>('/api/jobs');
   const [, navigate] = useLocation();
 
   return (
@@ -59,11 +59,8 @@ export function JobsPage(): React.ReactElement {
             ))}
           {data?.length === 0 && (
             <TableRow className="hover:bg-transparent">
-              <TableCell
-                colSpan={7}
-                className="py-10 text-center text-muted-foreground"
-              >
-                No jobs yet — run{" "}
+              <TableCell colSpan={7} className="py-10 text-center text-muted-foreground">
+                No jobs yet — run{' '}
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                   cronfish sync
                 </code>
@@ -74,59 +71,47 @@ export function JobsPage(): React.ReactElement {
           {data?.map((j) => {
             // The daemon's `state` is authoritative; the legacy
             // enabled/deleted_at pair backs it up on pre-v2 rows.
-            const state =
-              j.state ??
-              (j.deleted_at ? "deleted" : j.enabled ? "active" : "disabled");
+            const state = j.state ?? (j.deleted_at ? 'deleted' : j.enabled ? 'active' : 'disabled');
             return (
-            <TableRow
-              key={j.slug}
-              onClick={() => navigate(`/jobs/${encodeURIComponent(j.slug)}`)}
-              className="cursor-pointer"
-            >
-              <TableCell>
-                <span className="font-mono text-sm">{j.filename}</span>
-                <span className="ml-2 inline-flex gap-1 align-middle">
-                  {state === "disabled" && (
-                    <Badge
-                      variant="secondary"
-                      className="text-muted-foreground"
-                    >
-                      disabled
-                    </Badge>
-                  )}
-                  {state === "deleted" && (
-                    <Badge variant="outline">deleted</Badge>
-                  )}
-                </span>
-              </TableCell>
-              <TableCell className="max-w-sm truncate text-muted-foreground">
-                {j.description ?? (
-                  <span className="text-muted-foreground/60">—</span>
-                )}
-              </TableCell>
-              <TableCell
-                className="text-xs text-muted-foreground"
-                title={j.schedule}
+              <TableRow
+                key={j.slug}
+                onClick={() => navigate(`/jobs/${encodeURIComponent(j.slug)}`)}
+                className="cursor-pointer"
               >
-                {humanSchedule(j.schedule)}
-              </TableCell>
-              <TableCell>
-                <StatusBadge status={j.last_status} />
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                {fmtRelative(j.last_started_at)}
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                {state === "active" ? (
-                  fmtRelative(j.next_run)
-                ) : (
-                  <span className="text-muted-foreground/60">—</span>
-                )}
-              </TableCell>
-              <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
-                {fmtDuration(j.last_duration_ms)}
-              </TableCell>
-            </TableRow>
+                <TableCell>
+                  <span className="font-mono text-sm">{j.filename}</span>
+                  <span className="ml-2 inline-flex gap-1 align-middle">
+                    {state === 'disabled' && (
+                      <Badge variant="secondary" className="text-muted-foreground">
+                        disabled
+                      </Badge>
+                    )}
+                    {state === 'deleted' && <Badge variant="outline">deleted</Badge>}
+                  </span>
+                </TableCell>
+                <TableCell className="max-w-sm truncate text-muted-foreground">
+                  {j.description ?? <span className="text-muted-foreground/60">—</span>}
+                </TableCell>
+                <TableCell className="text-xs text-muted-foreground" title={j.schedule}>
+                  {humanSchedule(j.schedule)}
+                </TableCell>
+                <TableCell>
+                  <StatusBadge status={j.last_status} />
+                </TableCell>
+                <TableCell className="text-muted-foreground">
+                  {fmtRelative(j.last_started_at)}
+                </TableCell>
+                <TableCell className="text-muted-foreground">
+                  {state === 'active' ? (
+                    fmtRelative(j.next_run)
+                  ) : (
+                    <span className="text-muted-foreground/60">—</span>
+                  )}
+                </TableCell>
+                <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
+                  {fmtDuration(j.last_duration_ms)}
+                </TableCell>
+              </TableRow>
             );
           })}
         </TableBody>

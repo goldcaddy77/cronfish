@@ -10,9 +10,9 @@ import {
   rmSync,
   statSync,
   writeFileSync,
-} from "node:fs";
-import { basename, join, relative } from "node:path";
-import { setFrontmatterKey, setShellFrontmatterKey } from "./frontmatter.ts";
+} from 'node:fs';
+import { basename, join, relative } from 'node:path';
+import { setFrontmatterKey, setShellFrontmatterKey } from './frontmatter.ts';
 import {
   discoverJobs,
   findJobFile,
@@ -20,8 +20,8 @@ import {
   type Concurrency,
   type JobKind,
   type JobMeta,
-} from "./jobs.ts";
-import { annualCronWarning, dispatchSchedule, type Dispatched } from "./schedule.ts";
+} from './jobs.ts';
+import { annualCronWarning, dispatchSchedule, type Dispatched } from './schedule.ts';
 import {
   commitNewJob,
   describeSchedule,
@@ -29,7 +29,7 @@ import {
   previewFires,
   relativeFromNow,
   toLocalOffsetIso,
-} from "./authoring.ts";
+} from './authoring.ts';
 import {
   archiveOneTime,
   clearSentinels,
@@ -37,26 +37,26 @@ import {
   reapStaleSentinels,
   resolveOneTime,
   writeSentinel,
-} from "./oneTime.ts";
+} from './oneTime.ts';
 import {
   defaultBundlePrefix,
   parseRetention,
   retentionToPrune,
   type RetentionConfig,
-} from "./config.ts";
-import { platform } from "./platform/index.ts";
+} from './config.ts';
+import { platform } from './platform/index.ts';
 import {
   RESERVED_LABEL_SUFFIXES,
   installDaemon,
   uninstallDaemon,
-} from "./platform/daemon-launchd.ts";
-import { rememberPrefix } from "./state.ts";
+} from './platform/daemon-launchd.ts';
+import { rememberPrefix } from './state.ts';
 import {
   openStore,
   storeDefinitelyAbsent,
   tryOpenStore,
   type DaemonHeartbeatRow,
-} from "./store/index.ts";
+} from './store/index.ts';
 import {
   formatBytes,
   ledgerPruneTotal,
@@ -64,16 +64,16 @@ import {
   type LedgerPruneReport,
   type PruneReport,
   type SlugRetention,
-} from "./prune.ts";
-import { startUiServer } from "./ui/server.ts";
-import pkg from "../package.json" with { type: "json" };
+} from './prune.ts';
+import { startUiServer } from './ui/server.ts';
+import pkg from '../package.json' with { type: 'json' };
 
 // Single source of truth: package.json. semantic-release bumps it on release,
 // so `cronfish --version` can never drift from the published version again.
 const VERSION = pkg.version;
 
 const CONSUMER_ROOT = process.env.CRONFISH_CONSUMER_ROOT || process.cwd();
-const CRON_DIR = join(CONSUMER_ROOT, "cron");
+const CRON_DIR = join(CONSUMER_ROOT, 'cron');
 
 // --- Consumer config ---
 
@@ -89,32 +89,26 @@ interface CronfishConfig {
 const DEFAULT_PRUNE_AGE_DAYS = 30;
 
 function loadConfig(): CronfishConfig {
-  const path = join(CONSUMER_ROOT, ".cronfish.json");
+  const path = join(CONSUMER_ROOT, '.cronfish.json');
   const defaultPrefix = defaultBundlePrefix(CONSUMER_ROOT);
   if (!existsSync(path)) return { bundle_prefix: defaultPrefix };
   let parsed: Partial<CronfishConfig>;
   try {
-    parsed = JSON.parse(readFileSync(path, "utf-8")) as Partial<CronfishConfig>;
+    parsed = JSON.parse(readFileSync(path, 'utf-8')) as Partial<CronfishConfig>;
   } catch (e) {
     throw new Error(`.cronfish.json: ${(e as Error).message}`);
   }
-  const prefix = (parsed.bundle_prefix ?? "").trim() || defaultPrefix;
+  const prefix = (parsed.bundle_prefix ?? '').trim() || defaultPrefix;
   if (!/^[a-zA-Z0-9_.-]+$/.test(prefix)) {
-    throw new Error(
-      `.cronfish.json: bundle_prefix "${prefix}" — must match [a-zA-Z0-9_.-]+`,
-    );
+    throw new Error(`.cronfish.json: bundle_prefix "${prefix}" — must match [a-zA-Z0-9_.-]+`);
   }
-  const bunPath = (parsed.bun_path ?? "").trim() || undefined;
+  const bunPath = (parsed.bun_path ?? '').trim() || undefined;
   if (bunPath !== undefined) {
-    if (!bunPath.startsWith("/")) {
-      throw new Error(
-        `.cronfish.json: bun_path "${bunPath}" — must be an absolute path`,
-      );
+    if (!bunPath.startsWith('/')) {
+      throw new Error(`.cronfish.json: bun_path "${bunPath}" — must be an absolute path`);
     }
     if (!existsSync(bunPath)) {
-      throw new Error(
-        `.cronfish.json: bun_path "${bunPath}" — file does not exist`,
-      );
+      throw new Error(`.cronfish.json: bun_path "${bunPath}" — file does not exist`);
     }
   }
   const retention = parseRetention(parsed.retention);
@@ -126,12 +120,12 @@ const PREFIX = CONFIG.bundle_prefix;
 const BUN_PATH = CONFIG.bun_path;
 
 function safeDispatch(
-  input: string | number | undefined,
-): Dispatched | { kind: "error"; msg: string } {
+  input: string | number | undefined
+): Dispatched | { kind: 'error'; msg: string } {
   try {
     return dispatchSchedule(input);
   } catch (e) {
-    return { kind: "error", msg: (e as Error).message };
+    return { kind: 'error', msg: (e as Error).message };
   }
 }
 
@@ -142,9 +136,7 @@ interface LastResult {
   finished_at: string | null;
 }
 
-async function loadLastResults(
-  slugs: string[],
-): Promise<Map<string, LastResult>> {
+async function loadLastResults(slugs: string[]): Promise<Map<string, LastResult>> {
   const out = new Map<string, LastResult>();
   if (slugs.length === 0) return out;
   // Read-only peek — must stay side-effect free (never create .cronfish/ or
@@ -172,9 +164,9 @@ async function loadLastResults(
 }
 
 function relativeTime(iso: string | null): string {
-  if (!iso) return "—";
+  if (!iso) return '—';
   const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "—";
+  if (Number.isNaN(t)) return '—';
   const dSec = Math.max(0, Math.round((Date.now() - t) / 1000));
   if (dSec < 60) return `${dSec}s ago`;
   const dMin = Math.round(dSec / 60);
@@ -187,7 +179,7 @@ function relativeTime(iso: string | null): string {
 
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
-  return s.slice(0, Math.max(1, max - 1)) + "…";
+  return s.slice(0, Math.max(1, max - 1)) + '…';
 }
 
 // The "schedule" column for one job.
@@ -204,22 +196,17 @@ function scheduleCell(j: JobMeta): string {
   if (j.oneTime) {
     if (j.runAtMs === undefined) return `BAD(one-time: missing run_at)`;
     if (j.executedAt) return `once (executed)`;
-    if (!j.enabled) return "—";
-    const status = resolveOneTime(
-      j.runAtMs,
-      j.graceSeconds ?? 0,
-      Date.now(),
-      j.executedAt,
-    );
-    if (status.kind === "past-grace") {
+    if (!j.enabled) return '—';
+    const status = resolveOneTime(j.runAtMs, j.graceSeconds ?? 0, Date.now(), j.executedAt);
+    if (status.kind === 'past-grace') {
       return `BAD(one-time: missed its window, past grace)`;
     }
     return `once @ ${toLocalOffsetIso(new Date(j.runAtMs))}`;
   }
   const d = safeDispatch(j.schedule);
-  if (d.kind === "error") return j.enabled ? `BAD(${d.msg})` : "—";
-  if (d.kind === "manual") return "manual";
-  if (d.kind === "cron") return d.expr;
+  if (d.kind === 'error') return j.enabled ? `BAD(${d.msg})` : '—';
+  if (d.kind === 'manual') return 'manual';
+  if (d.kind === 'cron') return d.expr;
   return `every ${d.value}s`;
 }
 
@@ -227,38 +214,35 @@ async function cmdList(): Promise<void> {
   const { jobs, errors } = discoverJobs(CRON_DIR);
   for (const e of errors) console.error(`[cronfish] ${e.path}: ${e.message}`);
   if (jobs.length === 0 && errors.length === 0) {
-    console.log(
-      "(no jobs in cron/) — run `cronfish init` to scaffold examples.",
-    );
+    console.log('(no jobs in cron/) — run `cronfish init` to scaffold examples.');
     return;
   }
   const p = platform();
   const installed = new Set(p.listInstalled(PREFIX));
-  const isInstalled = (slug: string): boolean =>
-    installed.has(p.labelSuffixOf(slug));
+  const isInstalled = (slug: string): boolean => installed.has(p.labelSuffixOf(slug));
   const lastResults = await loadLastResults(jobs.map((j) => j.slug));
   const cols = Math.max(80, Number(process.stdout.columns) || 120);
   // Reserve 80 chars for the leading columns, give the rest to "last result".
   const resultBudget = Math.max(20, cols - 80);
   const headers = [
-    "slug",
-    "kind",
-    "schedule",
-    "model",
-    "enabled",
-    "loaded",
-    "retries",
-    "concurrency",
-    "last result",
+    'slug',
+    'kind',
+    'schedule',
+    'model',
+    'enabled',
+    'loaded',
+    'retries',
+    'concurrency',
+    'last result',
   ];
-  console.log(headers.join("\t"));
+  console.log(headers.join('\t'));
   for (const j of jobs) {
     const sched = scheduleCell(j);
     const lr = lastResults.get(j.slug);
-    let resultCell = "—";
+    let resultCell = '—';
     if (lr) {
       const when = relativeTime(lr.finished_at);
-      const summary = lr.summary ?? "(no summary)";
+      const summary = lr.summary ?? '(no summary)';
       resultCell = truncate(`${summary} (${when})`, resultBudget);
     }
     console.log(
@@ -266,13 +250,13 @@ async function cmdList(): Promise<void> {
         j.slug,
         j.kind,
         sched,
-        j.model ?? "—",
-        j.enabled ? "yes" : "no",
-        isInstalled(j.slug) ? "yes" : "no",
+        j.model ?? '—',
+        j.enabled ? 'yes' : 'no',
+        isInstalled(j.slug) ? 'yes' : 'no',
         String(j.retries ?? 0),
-        j.concurrency ?? "—",
+        j.concurrency ?? '—',
         resultCell,
-      ].join("\t"),
+      ].join('\t')
     );
   }
 }
@@ -282,21 +266,16 @@ function shouldInstall(job: JobMeta): {
   reason?: string;
   dispatched?: Dispatched;
 } {
-  if (!job.enabled) return { ok: false, reason: "disabled" };
+  if (!job.enabled) return { ok: false, reason: 'disabled' };
   if (job.oneTime) {
     if (job.runAtMs === undefined) {
-      return { ok: false, reason: "one-time: missing run_at" };
+      return { ok: false, reason: 'one-time: missing run_at' };
     }
-    const status = resolveOneTime(
-      job.runAtMs,
-      job.graceSeconds ?? 0,
-      Date.now(),
-      job.executedAt,
-    );
-    if (status.kind === "executed") {
-      return { ok: false, reason: "one-time: already executed" };
+    const status = resolveOneTime(job.runAtMs, job.graceSeconds ?? 0, Date.now(), job.executedAt);
+    if (status.kind === 'executed') {
+      return { ok: false, reason: 'one-time: already executed' };
     }
-    if (status.kind === "past-grace") {
+    if (status.kind === 'past-grace') {
       return { ok: false, reason: `one-time past grace: ${status.reason}` };
     }
     // fire-now and scheduled are both installable; launchd.render handles
@@ -309,15 +288,15 @@ function shouldInstall(job: JobMeta): {
   } catch (e) {
     return { ok: false, reason: (e as Error).message };
   }
-  if (d.kind === "manual") return { ok: false, reason: "manual" };
+  if (d.kind === 'manual') return { ok: false, reason: 'manual' };
   return { ok: true, dispatched: d };
 }
 
 function loadRunnerNames(): Set<string> {
-  const cfgPath = join(CONSUMER_ROOT, ".cronfish.json");
+  const cfgPath = join(CONSUMER_ROOT, '.cronfish.json');
   if (!existsSync(cfgPath)) return new Set();
   try {
-    const raw = JSON.parse(readFileSync(cfgPath, "utf-8")) as {
+    const raw = JSON.parse(readFileSync(cfgPath, 'utf-8')) as {
       runners?: Record<string, { path?: string }>;
     };
     return new Set(Object.keys(raw.runners ?? {}));
@@ -339,11 +318,11 @@ async function cmdSync(): Promise<void> {
   const daemonMode = daemonHb !== null || daemonPlistInstalled();
   if (daemonHb) {
     console.log(
-      `[cronfish] daemon LIVE (pid ${daemonHb.pid}) — daemon mode: skipping per-job plist install (the daemon picks up cron/ edits automatically); updating ledger metadata only`,
+      `[cronfish] daemon LIVE (pid ${daemonHb.pid}) — daemon mode: skipping per-job plist install (the daemon picks up cron/ edits automatically); updating ledger metadata only`
     );
   } else if (daemonMode) {
     console.log(
-      `[cronfish] daemon plist installed but heartbeat NOT fresh — staying in daemon mode (no per-job plists; a restart gap must not double-fire). Check \`cronfish status\` / the daemon log if this persists.`,
+      `[cronfish] daemon plist installed but heartbeat NOT fresh — staying in daemon mode (no per-job plists; a restart gap must not double-fire). Check \`cronfish status\` / the daemon log if this persists.`
     );
   }
   const { jobs, errors } = discoverJobs(CRON_DIR);
@@ -361,7 +340,7 @@ async function cmdSync(): Promise<void> {
   const fail = (slug: string, reason: string, sentinel = true): void => {
     failures.push({ slug, reason });
     if (!sentinel) return;
-    const written = writeSentinel(CRON_DIR, slug, reason, "sync");
+    const written = writeSentinel(CRON_DIR, slug, reason, 'sync');
     writtenSentinels.add(basename(written));
   };
 
@@ -371,8 +350,8 @@ async function cmdSync(): Promise<void> {
     // It gets a sentinel regardless of where it sits — one-time jobs used to
     // be the only ones covered, which is how a bad recurring job stayed quiet.
     fail(
-      relative(CRON_DIR, e.path) || (e.path.split("/").pop() ?? "unknown"),
-      `discovery error: ${e.message}`,
+      relative(CRON_DIR, e.path) || (e.path.split('/').pop() ?? 'unknown'),
+      `discovery error: ${e.message}`
     );
   }
 
@@ -382,9 +361,9 @@ async function cmdSync(): Promise<void> {
   const knownRunners = loadRunnerNames();
   for (const j of jobs) {
     if (j.runner && !knownRunners.has(j.runner)) {
-      const known = [...knownRunners].join(", ") || "(none)";
+      const known = [...knownRunners].join(', ') || '(none)';
       console.error(
-        `[cronfish] WARN ${j.slug}: runner "${j.runner}" not in .cronfish.json#runners — known: ${known}`,
+        `[cronfish] WARN ${j.slug}: runner "${j.runner}" not in .cronfish.json#runners — known: ${known}`
       );
     }
     // launchd enforces a ~10s floor between relaunches (its implicit
@@ -400,9 +379,9 @@ async function cmdSync(): Promise<void> {
       if (annual) console.error(`[cronfish] WARN ${j.slug}: ${annual}`);
     }
     const d = safeDispatch(j.schedule);
-    if (!daemonMode && d.kind === "seconds" && d.value < 10) {
+    if (!daemonMode && d.kind === 'seconds' && d.value < 10) {
       console.error(
-        `[cronfish] WARN ${j.slug}: schedule ${d.value}s is below launchd's ~10s relaunch floor — it will fire no faster than every 10s`,
+        `[cronfish] WARN ${j.slug}: schedule ${d.value}s is below launchd's ~10s relaunch floor — it will fire no faster than every 10s`
       );
     }
   }
@@ -417,13 +396,12 @@ async function cmdSync(): Promise<void> {
       desiredLabels.add(p.labelSuffixOf(j.slug));
     } else if (
       decision.reason &&
-      decision.reason !== "disabled" &&
-      decision.reason !== "manual" &&
-      decision.reason !== "one-time: already executed"
+      decision.reason !== 'disabled' &&
+      decision.reason !== 'manual' &&
+      decision.reason !== 'one-time: already executed'
     ) {
       console.error(`[cronfish] ${j.slug}: ${decision.reason}`);
-      const pastGrace =
-        !!j.oneTime && decision.reason.startsWith("one-time past grace:");
+      const pastGrace = !!j.oneTime && decision.reason.startsWith('one-time past grace:');
       fail(j.slug, decision.reason, !pastGrace);
       if (pastGrace) {
         // A past-grace one-time file would otherwise be re-discovered on
@@ -431,13 +409,13 @@ async function cmdSync(): Promise<void> {
         // ("run"-class, never reaped) sentinel so the missed window is
         // visible, then archive the file out of cron/one-time/ so it stops
         // recurring.
-        writeSentinel(CRON_DIR, j.slug, decision.reason, "run");
+        writeSentinel(CRON_DIR, j.slug, decision.reason, 'run');
         try {
           const dest = archiveOneTime(j.path);
           console.error(`[cronfish] ${j.slug}: archived past-grace one-time → ${dest}`);
         } catch (e) {
           console.error(
-            `[cronfish] ${j.slug}: archive of past-grace one-time failed: ${(e as Error).message}`,
+            `[cronfish] ${j.slug}: archive of past-grace one-time failed: ${(e as Error).message}`
           );
         }
       }
@@ -454,8 +432,7 @@ async function cmdSync(): Promise<void> {
       if (prefix === PREFIX && RESERVED_LABEL_SUFFIXES.has(labelSuffix)) {
         continue;
       }
-      const stillDesired =
-        !daemonMode && prefix === PREFIX && desiredLabels.has(labelSuffix);
+      const stillDesired = !daemonMode && prefix === PREFIX && desiredLabels.has(labelSuffix);
       if (stillDesired) continue;
       console.log(`[cronfish] bootout ${prefix}.${labelSuffix}`);
       p.uninstall(prefix, labelSuffix);
@@ -470,15 +447,9 @@ async function cmdSync(): Promise<void> {
           consumerRoot: CONSUMER_ROOT,
           bunPath: BUN_PATH,
         });
-        console.log(
-          r.changed
-            ? `[cronfish] bootstrap ${slug}`
-            : `[cronfish] up-to-date ${slug}`,
-        );
+        console.log(r.changed ? `[cronfish] bootstrap ${slug}` : `[cronfish] up-to-date ${slug}`);
       } catch (e) {
-        console.error(
-          `[cronfish] install ${slug} failed: ${(e as Error).message}`,
-        );
+        console.error(`[cronfish] install ${slug} failed: ${(e as Error).message}`);
       }
     }
   }
@@ -494,9 +465,7 @@ async function cmdSync(): Promise<void> {
         await store.upsertJob(j);
         presentSlugs.push(j.slug);
       } catch (e) {
-        console.error(
-          `[cronfish] ledger upsert ${j.slug} failed: ${(e as Error).message}`,
-        );
+        console.error(`[cronfish] ledger upsert ${j.slug} failed: ${(e as Error).message}`);
       }
     }
     await store.markDeleted(presentSlugs);
@@ -512,7 +481,7 @@ async function cmdSync(): Promise<void> {
   // made a deploy wait minutes on a large log tree.
   if (CONFIG.retention && daemonHb) {
     console.log(
-      `[cronfish] daemon LIVE — the daemon prunes logs and ledger rows on its own schedule; skipping prune (\`cronfish prune\` runs it now)`,
+      `[cronfish] daemon LIVE — the daemon prunes logs and ledger rows on its own schedule; skipping prune (\`cronfish prune\` runs it now)`
     );
   } else if (CONFIG.retention) {
     try {
@@ -538,36 +507,32 @@ async function cmdSync(): Promise<void> {
     // Loud, last, and non-zero. Silence must mean healthy — a job that will
     // never fire can no longer be one grey line scrolled off the top.
     console.error(
-      `\n[cronfish] ✗ sync completed with ${failures.length} job(s) that will NOT run:`,
+      `\n[cronfish] ✗ sync completed with ${failures.length} job(s) that will NOT run:`
     );
     for (const f of failures) console.error(`[cronfish]   ${f.slug}: ${f.reason}`);
     console.error(
       `[cronfish] fix the file(s) and re-run \`cronfish sync\`; \`cronfish errors\` lists the durable sentinels.\n` +
-        `[cronfish] create jobs with \`cronfish new\` — it validates the schedule and previews the fire times before writing.`,
+        `[cronfish] create jobs with \`cronfish new\` — it validates the schedule and previews the fire times before writing.`
     );
     process.exitCode = 1;
     return;
   }
 
-  console.log("[cronfish] sync complete");
+  console.log('[cronfish] sync complete');
 }
 
 async function flipEnabled(slug: string, enabled: boolean): Promise<void> {
   const path = findJobFile(CRON_DIR, slug);
   if (!path) throw new Error(`no job file for slug "${slug}"`);
-  const raw = readFileSync(path, "utf-8");
-  if (path.endsWith(".md")) {
-    writeFileSync(path, setFrontmatterKey(raw, "enabled", enabled), "utf-8");
-  } else if (path.endsWith(".sh")) {
-    writeFileSync(
-      path,
-      setShellFrontmatterKey(raw, "enabled", enabled),
-      "utf-8",
-    );
+  const raw = readFileSync(path, 'utf-8');
+  if (path.endsWith('.md')) {
+    writeFileSync(path, setFrontmatterKey(raw, 'enabled', enabled), 'utf-8');
+  } else if (path.endsWith('.sh')) {
+    writeFileSync(path, setShellFrontmatterKey(raw, 'enabled', enabled), 'utf-8');
   } else {
-    writeFileSync(path, rewriteTsEnabled(raw, enabled), "utf-8");
+    writeFileSync(path, rewriteTsEnabled(raw, enabled), 'utf-8');
   }
-  console.log(`[cronfish] ${enabled ? "enabled" : "disabled"} ${slug}`);
+  console.log(`[cronfish] ${enabled ? 'enabled' : 'disabled'} ${slug}`);
   await cmdSync();
 }
 
@@ -576,9 +541,9 @@ function rewriteTsEnabled(source: string, enabled: boolean): string {
   // `config = { ... }` block. Avoids matching strings/comments outside.
   const open = source.search(/\bconfig\b\s*(?::\s*[^=]+)?=\s*\{/);
   if (open < 0) {
-    throw new Error("TS job has no top-level `config = { ... }` block");
+    throw new Error('TS job has no top-level `config = { ... }` block');
   }
-  const startBody = source.indexOf("{", open) + 1;
+  const startBody = source.indexOf('{', open) + 1;
   let depth = 1;
   let i = startBody;
   let endBody = -1;
@@ -587,15 +552,15 @@ function rewriteTsEnabled(source: string, enabled: boolean): string {
     const c = source[i];
     const prev = source[i - 1];
     if (inStr) {
-      if (c === inStr && prev !== "\\") inStr = null;
+      if (c === inStr && prev !== '\\') inStr = null;
       continue;
     }
-    if (c === '"' || c === "'" || c === "`") {
+    if (c === '"' || c === "'" || c === '`') {
       inStr = c;
       continue;
     }
-    if (c === "{") depth++;
-    else if (c === "}") {
+    if (c === '{') depth++;
+    else if (c === '}') {
       depth--;
       if (depth === 0) {
         endBody = i;
@@ -603,7 +568,7 @@ function rewriteTsEnabled(source: string, enabled: boolean): string {
       }
     }
   }
-  if (endBody < 0) throw new Error("TS job `config` block is unbalanced");
+  if (endBody < 0) throw new Error('TS job `config` block is unbalanced');
   const head = source.slice(0, startBody);
   const body = source.slice(startBody, endBody);
   const tail = source.slice(endBody);
@@ -618,9 +583,7 @@ function cmdDelete(slug: string, yes: boolean): void {
   const path = findJobFile(CRON_DIR, slug);
   if (!path) throw new Error(`no job file for slug "${slug}"`);
   if (!yes) {
-    console.error(
-      `refusing to delete without --yes. would delete: plist + ${path}`,
-    );
+    console.error(`refusing to delete without --yes. would delete: plist + ${path}`);
     process.exit(2);
   }
   const p = platform();
@@ -656,7 +619,7 @@ async function peekHeartbeat(): Promise<DaemonHeartbeatRow | null> {
 // send, and reinstalling per-job plists then would double-fire every job.
 function daemonPlistInstalled(): boolean {
   try {
-    return platform().listInstalled(PREFIX).includes("daemon");
+    return platform().listInstalled(PREFIX).includes('daemon');
   } catch {
     return false;
   }
@@ -674,13 +637,13 @@ async function liveHeartbeat(): Promise<DaemonHeartbeatRow | null> {
 async function printDaemonLiveness(): Promise<void> {
   const hb = await peekHeartbeat();
   if (!hb) {
-    console.log("[cronfish] daemon: not running (no heartbeat)");
+    console.log('[cronfish] daemon: not running (no heartbeat)');
     return;
   }
   const ageMs = Date.now() - Date.parse(hb.last_tick_at);
   const live = ageMs <= DAEMON_FRESH_MS;
   console.log(
-    `[cronfish] daemon: ${live ? "LIVE" : "STALE"} pid=${hb.pid} last tick ${relativeTime(hb.last_tick_at)} (tick #${hb.tick_count}${hb.version ? `, v${hb.version}` : ""})`,
+    `[cronfish] daemon: ${live ? 'LIVE' : 'STALE'} pid=${hb.pid} last tick ${relativeTime(hb.last_tick_at)} (tick #${hb.tick_count}${hb.version ? `, v${hb.version}` : ''})`
   );
 }
 
@@ -696,17 +659,15 @@ async function cmdStatus(slug?: string): Promise<void> {
   for (const j of targets) {
     console.log(`\n=== ${j.slug} (${j.kind}) ===`);
     console.log(p.statusOf(PREFIX, j.slug));
-    const logDir = join(CONSUMER_ROOT, ".cronfish", "logs", j.slug);
+    const logDir = join(CONSUMER_ROOT, '.cronfish', 'logs', j.slug);
     if (existsSync(logDir)) {
       const logs = readdirSync(logDir)
-        .filter((f) => f.endsWith(".log"))
+        .filter((f) => f.endsWith('.log'))
         .map((f) => ({ f, m: statSync(join(logDir, f)).mtimeMs }))
         .sort((a, b) => b.m - a.m);
       if (logs[0]) {
         console.log(`--- latest log: ${logs[0].f} ---`);
-        console.log(
-          readFileSync(join(logDir, logs[0].f), "utf-8").slice(-2000),
-        );
+        console.log(readFileSync(join(logDir, logs[0].f), 'utf-8').slice(-2000));
       }
     }
   }
@@ -725,8 +686,7 @@ async function tryRunViaDaemon(slug: string, path: string): Promise<boolean> {
   if (!store) return false;
   try {
     const hb = await store.getDaemonHeartbeat();
-    const fresh =
-      hb !== null && Date.now() - Date.parse(hb.last_tick_at) <= DAEMON_FRESH_MS;
+    const fresh = hb !== null && Date.now() - Date.parse(hb.last_tick_at) <= DAEMON_FRESH_MS;
     if (!fresh) return false;
     let jobId = await store.getJobIdBySlug(slug);
     if (jobId === null) {
@@ -736,9 +696,7 @@ async function tryRunViaDaemon(slug: string, path: string): Promise<boolean> {
     }
     if (jobId === null) return false;
     const reqId = await store.insertRunRequest(jobId);
-    console.log(
-      `[cronfish] run request #${reqId} queued for daemon (pid ${hb!.pid})`,
-    );
+    console.log(`[cronfish] run request #${reqId} queued for daemon (pid ${hb!.pid})`);
     const deadline = Date.now() + RUN_POLL_TOTAL_MS;
     while (Date.now() < deadline) {
       await Bun.sleep(RUN_POLL_STEP_MS);
@@ -751,7 +709,7 @@ async function tryRunViaDaemon(slug: string, path: string): Promise<boolean> {
       }
     }
     console.log(
-      `[cronfish] request #${reqId} queued but not yet linked — check \`cronfish history ${slug}\``,
+      `[cronfish] request #${reqId} queued but not yet linked — check \`cronfish history ${slug}\``
     );
     return true;
   } finally {
@@ -768,18 +726,18 @@ async function cmdRun(slug: string): Promise<void> {
     if (await tryRunViaDaemon(slug, path)) return;
   } catch (e) {
     console.error(
-      `[cronfish] daemon run path failed (${(e as Error).message}) — falling back to direct spawn`,
+      `[cronfish] daemon run path failed (${(e as Error).message}) — falling back to direct spawn`
     );
   }
-  const runnerTs = new URL("./runner.ts", import.meta.url).pathname;
-  const proc = Bun.spawn(["bun", runnerTs, path], {
-    stdout: "inherit",
-    stderr: "inherit",
+  const runnerTs = new URL('./runner.ts', import.meta.url).pathname;
+  const proc = Bun.spawn(['bun', runnerTs, path], {
+    stdout: 'inherit',
+    stderr: 'inherit',
     cwd: CONSUMER_ROOT,
     env: {
       ...process.env,
       CRONFISH_CONSUMER_ROOT: CONSUMER_ROOT,
-      CRONFISH_TRIGGER: "manual",
+      CRONFISH_TRIGGER: 'manual',
     },
   });
   process.exit(await proc.exited);
@@ -790,7 +748,7 @@ async function cmdRun(slug: string): Promise<void> {
 async function cmdDaemon(): Promise<void> {
   // Foreground tick loop. `cronfish daemon install` (launchd KeepAlive)
   // wraps exactly this entry point.
-  const { runDaemon } = await import("./daemon.ts");
+  const { runDaemon } = await import('./daemon.ts');
   await runDaemon({ consumerRoot: CONSUMER_ROOT });
 }
 
@@ -806,7 +764,7 @@ async function cmdDaemonInstall(): Promise<void> {
   console.log(
     r.changed
       ? `[cronfish] daemon installed: ${r.label}`
-      : `[cronfish] daemon already up-to-date: ${r.label}`,
+      : `[cronfish] daemon already up-to-date: ${r.label}`
   );
   console.log(`           plist: ${r.plistPath}`);
   console.log(`           log:   ${r.logPath}`);
@@ -820,28 +778,24 @@ function cmdDaemonUninstall(): void {
 function parseSince(spec: string): string {
   const m = spec.match(/^(\d+)([smhd])$/);
   if (!m) {
-    throw new Error(
-      `--since must look like 30m, 12h, or 7d — got "${spec}"`,
-    );
+    throw new Error(`--since must look like 30m, 12h, or 7d — got "${spec}"`);
   }
-  const mult = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[
-    m[2] as "s" | "m" | "h" | "d"
-  ];
+  const mult = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as 's' | 'm' | 'h' | 'd'];
   return new Date(Date.now() - parseInt(m[1]!, 10) * mult).toISOString();
 }
 
 function fmtDuration(ms: number | null): string {
-  if (ms === null) return "—";
+  if (ms === null) return '—';
   if (ms < 1_000) return `${ms}ms`;
   if (ms < 60_000) return `${(ms / 1_000).toFixed(1)}s`;
   const min = Math.floor(ms / 60_000);
   const sec = Math.round((ms % 60_000) / 1_000);
-  return `${min}m${String(sec).padStart(2, "0")}s`;
+  return `${min}m${String(sec).padStart(2, '0')}s`;
 }
 
 function fmtStamp(iso: string | null): string {
-  if (!iso) return "—";
-  return iso.replace("T", " ").slice(0, 19);
+  if (!iso) return '—';
+  return iso.replace('T', ' ').slice(0, 19);
 }
 
 interface ReportFlags {
@@ -854,15 +808,15 @@ function parseReportArgs(rest: string[], usage: string): ReportFlags {
   const out: ReportFlags = {};
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
-    if (a === "--limit" || a.startsWith("--limit=")) {
-      const v = a.includes("=") ? a.slice("--limit=".length) : rest[++i];
+    if (a === '--limit' || a.startsWith('--limit=')) {
+      const v = a.includes('=') ? a.slice('--limit='.length) : rest[++i];
       if (!v || !/^\d+$/.test(v)) throw new Error(usage);
       out.limit = parseInt(v, 10);
-    } else if (a === "--since" || a.startsWith("--since=")) {
-      const v = a.includes("=") ? a.slice("--since=".length) : rest[++i];
+    } else if (a === '--since' || a.startsWith('--since=')) {
+      const v = a.includes('=') ? a.slice('--since='.length) : rest[++i];
       if (!v) throw new Error(usage);
       out.sinceIso = parseSince(v);
-    } else if (a.startsWith("-")) {
+    } else if (a.startsWith('-')) {
       throw new Error(usage);
     } else if (out.slug === undefined) {
       out.slug = a;
@@ -873,8 +827,7 @@ function parseReportArgs(rest: string[], usage: string): ReportFlags {
   return out;
 }
 
-const HISTORY_USAGE =
-  "usage: cronfish history [slug] [--limit N] [--since 7d]";
+const HISTORY_USAGE = 'usage: cronfish history [slug] [--limit N] [--since 7d]';
 
 async function cmdHistory(rest: string[]): Promise<void> {
   const flags = parseReportArgs(rest, HISTORY_USAGE);
@@ -886,15 +839,13 @@ async function cmdHistory(rest: string[]): Promise<void> {
       sinceIso: flags.sinceIso,
     });
     if (rows.length === 0) {
-      console.log("(no runs recorded)");
+      console.log('(no runs recorded)');
       return;
     }
     const cols = Math.max(80, Number(process.stdout.columns) || 120);
     const resultBudget = Math.max(20, cols - 90);
     console.log(
-      ["started", "slug", "trigger", "status", "duration", "attempt", "result"].join(
-        "\t",
-      ),
+      ['started', 'slug', 'trigger', 'status', 'duration', 'attempt', 'result'].join('\t')
     );
     for (const r of rows) {
       console.log(
@@ -905,8 +856,8 @@ async function cmdHistory(rest: string[]): Promise<void> {
           r.status,
           fmtDuration(r.duration_ms),
           String(r.attempt),
-          r.result_summary ? truncate(r.result_summary, resultBudget) : "—",
-        ].join("\t"),
+          r.result_summary ? truncate(r.result_summary, resultBudget) : '—',
+        ].join('\t')
       );
     }
   } finally {
@@ -914,7 +865,7 @@ async function cmdHistory(rest: string[]): Promise<void> {
   }
 }
 
-const STATS_USAGE = "usage: cronfish stats [--since 30d]";
+const STATS_USAGE = 'usage: cronfish stats [--since 30d]';
 
 async function cmdStats(rest: string[]): Promise<void> {
   const flags = parseReportArgs(rest, STATS_USAGE);
@@ -925,22 +876,22 @@ async function cmdStats(rest: string[]): Promise<void> {
   try {
     const rows = await store.jobStats({ sinceIso: flags.sinceIso });
     if (rows.length === 0) {
-      console.log("(no runs recorded)");
+      console.log('(no runs recorded)');
       return;
     }
     console.log(
       [
-        "job",
-        "runs",
-        "ok",
-        "fail",
-        "timeout",
-        "success",
-        "avg",
-        "p95",
-        "last run",
-        "last status",
-      ].join("\t"),
+        'job',
+        'runs',
+        'ok',
+        'fail',
+        'timeout',
+        'success',
+        'avg',
+        'p95',
+        'last run',
+        'last status',
+      ].join('\t')
     );
     for (const r of rows) {
       console.log(
@@ -950,14 +901,12 @@ async function cmdStats(rest: string[]): Promise<void> {
           String(r.ok),
           String(r.fail),
           String(r.timeout),
-          r.success_rate === null
-            ? "—"
-            : `${Math.round(r.success_rate * 100)}%`,
+          r.success_rate === null ? '—' : `${Math.round(r.success_rate * 100)}%`,
           fmtDuration(r.avg_duration_ms === null ? null : Math.round(r.avg_duration_ms)),
           fmtDuration(r.p95_duration_ms),
           relativeTime(r.last_run_at),
-          r.last_status ?? "—",
-        ].join("\t"),
+          r.last_status ?? '—',
+        ].join('\t')
       );
     }
   } finally {
@@ -971,29 +920,29 @@ interface UiOptions {
   open: boolean;
 }
 
-const UI_USAGE = "usage: cronfish ui [--port N] [--host ADDR] [--no-open]";
+const UI_USAGE = 'usage: cronfish ui [--port N] [--host ADDR] [--no-open]';
 
 function parseUiArgs(rest: string[]): UiOptions {
   let port = 4747;
-  let host = "127.0.0.1";
+  let host = '127.0.0.1';
   let open = true;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
-    if (arg === "--no-open") open = false;
-    else if (arg === "--port") {
+    if (arg === '--no-open') open = false;
+    else if (arg === '--port') {
       const next = rest[++i];
       if (!next || !/^\d+$/.test(next)) throw new Error(UI_USAGE);
       port = parseInt(next, 10);
-    } else if (arg.startsWith("--port=")) {
-      const v = arg.slice("--port=".length);
+    } else if (arg.startsWith('--port=')) {
+      const v = arg.slice('--port='.length);
       if (!/^\d+$/.test(v)) throw new Error(UI_USAGE);
       port = parseInt(v, 10);
-    } else if (arg === "--host") {
+    } else if (arg === '--host') {
       const next = rest[++i];
       if (!next) throw new Error(UI_USAGE);
       host = next;
-    } else if (arg.startsWith("--host=")) {
-      host = arg.slice("--host=".length);
+    } else if (arg.startsWith('--host=')) {
+      host = arg.slice('--host='.length);
       if (!host) throw new Error(UI_USAGE);
     } else {
       throw new Error(`cronfish ui: unknown flag "${arg}"`);
@@ -1012,7 +961,7 @@ async function cmdUi(rest: string[]): Promise<void> {
   console.log(`[cronfish] ui at ${url}`);
   if (opts.open) {
     try {
-      Bun.spawn(["open", url], { stdout: "ignore", stderr: "ignore" });
+      Bun.spawn(['open', url], { stdout: 'ignore', stderr: 'ignore' });
     } catch {
       // ignore — `open` is macOS-only, dev may be on Linux
     }
@@ -1021,27 +970,27 @@ async function cmdUi(rest: string[]): Promise<void> {
   await new Promise(() => {});
 }
 
-const UI_INSTALL_USAGE = "usage: cronfish ui install [--port N] [--host ADDR]";
+const UI_INSTALL_USAGE = 'usage: cronfish ui install [--port N] [--host ADDR]';
 
 function parseUiInstallArgs(rest: string[]): { port: number; host: string } {
   let port = 4747;
-  let host = "127.0.0.1";
+  let host = '127.0.0.1';
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
-    if (arg === "--port") {
+    if (arg === '--port') {
       const next = rest[++i];
       if (!next || !/^\d+$/.test(next)) throw new Error(UI_INSTALL_USAGE);
       port = parseInt(next, 10);
-    } else if (arg.startsWith("--port=")) {
-      const v = arg.slice("--port=".length);
+    } else if (arg.startsWith('--port=')) {
+      const v = arg.slice('--port='.length);
       if (!/^\d+$/.test(v)) throw new Error(UI_INSTALL_USAGE);
       port = parseInt(v, 10);
-    } else if (arg === "--host") {
+    } else if (arg === '--host') {
       const next = rest[++i];
       if (!next) throw new Error(UI_INSTALL_USAGE);
       host = next;
-    } else if (arg.startsWith("--host=")) {
-      host = arg.slice("--host=".length);
+    } else if (arg.startsWith('--host=')) {
+      host = arg.slice('--host='.length);
       if (!host) throw new Error(UI_INSTALL_USAGE);
     } else {
       throw new Error(`cronfish ui install: unknown flag "${arg}"`);
@@ -1081,13 +1030,11 @@ function cmdUiUninstall(): void {
 function cmdUiStatus(): void {
   const s = platform().uiStatus(PREFIX);
   if (!s.installed && !s.loaded) {
-    console.log("[cronfish] ui not installed");
-    console.log("           run: cronfish ui install");
+    console.log('[cronfish] ui not installed');
+    console.log('           run: cronfish ui install');
     return;
   }
-  console.log(
-    `[cronfish] ui ${s.loaded ? "running" : "installed (not loaded)"}`,
-  );
+  console.log(`[cronfish] ui ${s.loaded ? 'running' : 'installed (not loaded)'}`);
   console.log(`           label: ${s.label}`);
   console.log(`           plist: ${s.plistPath}`);
   if (s.pid !== null) console.log(`           pid:   ${s.pid}`);
@@ -1101,22 +1048,22 @@ async function cmdWatchdog(): Promise<void> {
   const hb = await liveHeartbeat();
   if (hb) {
     console.log(
-      `[cronfish] daemon LIVE (pid ${hb.pid}) — the daemon owns missed-run detection; standalone watchdog skipped`,
+      `[cronfish] daemon LIVE (pid ${hb.pid}) — the daemon owns missed-run detection; standalone watchdog skipped`
     );
     return;
   }
-  const { runWatchdog } = await import("./watchdog.ts");
+  const { runWatchdog } = await import('./watchdog.ts');
   const decisions = await runWatchdog({ consumerRoot: CONSUMER_ROOT });
   let fired = 0;
   let errors = 0;
   for (const d of decisions) {
-    if (d.outcome === "fired") {
+    if (d.outcome === 'fired') {
       fired++;
       console.log(`[watchdog] FIRED ${d.slug} (expected ${d.expected_at})`);
-    } else if (d.outcome === "fire-failed") {
+    } else if (d.outcome === 'fire-failed') {
       errors++;
       console.error(
-        `[watchdog] FAIL  ${d.slug}: ${d.error ?? "unknown"} (expected ${d.expected_at})`,
+        `[watchdog] FAIL  ${d.slug}: ${d.error ?? 'unknown'} (expected ${d.expected_at})`
       );
     }
   }
@@ -1128,13 +1075,12 @@ async function cmdWatchdog(): Promise<void> {
 }
 
 async function cmdAlertsTest(adapterName?: string): Promise<void> {
-  const { loadConsumerAlertsConfig, buildRegistry, safeNotify } =
-    await import("./alerts/index.ts");
+  const { loadConsumerAlertsConfig, buildRegistry, safeNotify } = await import('./alerts/index.ts');
   const cfg = loadConsumerAlertsConfig(CONSUMER_ROOT);
   const name = adapterName ?? cfg.alerts?.default;
   if (!name) {
     console.error(
-      `[cronfish] alerts test: no adapter given and alerts.default not set in .cronfish.json`,
+      `[cronfish] alerts test: no adapter given and alerts.default not set in .cronfish.json`
     );
     process.exit(2);
   }
@@ -1144,15 +1090,15 @@ async function cmdAlertsTest(adapterName?: string): Promise<void> {
     process.exit(2);
   }
   const outcome = await safeNotify(registry.get(name), {
-    slug: "cronfish-alerts-test",
-    status: "test",
+    slug: 'cronfish-alerts-test',
+    status: 'test',
     exit_code: 0,
     duration_ms: 0,
     started_at: new Date().toISOString(),
-    log_tail: "This is a cronfish alerts test ping.",
+    log_tail: 'This is a cronfish alerts test ping.',
     ui_url: cfg.ui?.public_url ?? null,
   });
-  if (outcome.status === "sent") {
+  if (outcome.status === 'sent') {
     console.log(`[cronfish] alerts test: ${name} OK`);
     return;
   }
@@ -1179,11 +1125,11 @@ function cmdNext(slug?: string, n = 5): void {
   for (const j of targets) {
     try {
       if (j.oneTime) {
-        if (j.runAtMs === undefined) throw new Error("missing run_at");
+        if (j.runAtMs === undefined) throw new Error('missing run_at');
         const at = new Date(j.runAtMs);
-        const note = j.executedAt ? " (already executed)" : "";
+        const note = j.executedAt ? ' (already executed)' : '';
         console.log(
-          `${j.slug}\tone-time\t→\t${toLocalOffsetIso(at)} (${relativeFromNow(at, now)})${note}`,
+          `${j.slug}\tone-time\t→\t${toLocalOffsetIso(at)} (${relativeFromNow(at, now)})${note}`
         );
         continue;
       }
@@ -1195,7 +1141,7 @@ function cmdNext(slug?: string, n = 5): void {
       console.log(
         `${j.slug}\t${describeSchedule(j.schedule as string | number)}\t→\t${fires
           .map((f) => `${toLocalOffsetIso(f)} (${relativeFromNow(f, now)})`)
-          .join(", ")}`,
+          .join(', ')}`
       );
     } catch (e) {
       bad++;
@@ -1210,30 +1156,30 @@ function cmdNext(slug?: string, n = 5): void {
 // --- cronfish new ---
 
 function bodyFromFile(path: string): string {
-  if (path === "-") return readFileSync(0, "utf-8");
+  if (path === '-') return readFileSync(0, 'utf-8');
   if (!existsSync(path)) throw new Error(`--body-file ${path}: no such file`);
-  return readFileSync(path, "utf-8");
+  return readFileSync(path, 'utf-8');
 }
 
 function cmdNew(rest: string[]): void {
   const flags = new Map<string, string>();
   const bools = new Set<string>();
   const VALUE_FLAGS = new Set([
-    "--kind",
-    "--schedule",
-    "--at",
-    "--body",
-    "--body-file",
-    "--description",
-    "--model",
-    "--timeout",
-    "--retries",
-    "--concurrency",
-    "--grace",
-    "--dir",
-    "--count",
+    '--kind',
+    '--schedule',
+    '--at',
+    '--body',
+    '--body-file',
+    '--description',
+    '--model',
+    '--timeout',
+    '--retries',
+    '--concurrency',
+    '--grace',
+    '--dir',
+    '--count',
   ]);
-  const BOOL_FLAGS = new Set(["--disabled", "--enabled", "--force", "--dry-run", "--json"]);
+  const BOOL_FLAGS = new Set(['--disabled', '--enabled', '--force', '--dry-run', '--json']);
   let name: string | undefined;
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
@@ -1247,14 +1193,12 @@ function cmdNew(rest: string[]): void {
       bools.add(a);
       continue;
     }
-    if (a.startsWith("--")) {
-      throw new Error(
-        `unknown flag ${a} — run \`cronfish new\` with no arguments for usage`,
-      );
+    if (a.startsWith('--')) {
+      throw new Error(`unknown flag ${a} — run \`cronfish new\` with no arguments for usage`);
     }
     if (name !== undefined) {
       throw new Error(
-        `unexpected extra argument "${a}" — the job name must be a single token (quote it: cronfish new "nightly backup")`,
+        `unexpected extra argument "${a}" — the job name must be a single token (quote it: cronfish new "nightly backup")`
       );
     }
     name = a;
@@ -1270,41 +1214,41 @@ function cmdNew(rest: string[]): void {
     if (!/^\d+$/.test(v)) throw new Error(`${f} must be a non-negative integer, got "${v}"`);
     return parseInt(v, 10);
   };
-  const concurrency = flags.get("--concurrency");
-  if (concurrency !== undefined && concurrency !== "skip" && concurrency !== "queue") {
+  const concurrency = flags.get('--concurrency');
+  if (concurrency !== undefined && concurrency !== 'skip' && concurrency !== 'queue') {
     throw new Error(`--concurrency must be "skip" or "queue", got "${concurrency}"`);
   }
-  if (flags.has("--body") && flags.has("--body-file")) {
-    throw new Error("pick one: --body or --body-file");
+  if (flags.has('--body') && flags.has('--body-file')) {
+    throw new Error('pick one: --body or --body-file');
   }
 
-  const spec_schedule = flags.get("--schedule");
+  const spec_schedule = flags.get('--schedule');
   const plan = planNewJob(
     CRON_DIR,
     {
       name,
-      kind: (flags.get("--kind") ?? "md") as JobKind,
+      kind: (flags.get('--kind') ?? 'md') as JobKind,
       schedule: spec_schedule,
-      runAt: flags.get("--at"),
-      dir: flags.get("--dir"),
-      body: flags.has("--body-file")
-        ? bodyFromFile(flags.get("--body-file")!)
-        : flags.get("--body"),
-      description: flags.get("--description"),
-      model: flags.get("--model"),
-      timeout: int("--timeout"),
-      retries: int("--retries"),
+      runAt: flags.get('--at'),
+      dir: flags.get('--dir'),
+      body: flags.has('--body-file')
+        ? bodyFromFile(flags.get('--body-file')!)
+        : flags.get('--body'),
+      description: flags.get('--description'),
+      model: flags.get('--model'),
+      timeout: int('--timeout'),
+      retries: int('--retries'),
       concurrency: concurrency as Concurrency | undefined,
-      graceSeconds: int("--grace"),
-      enabled: bools.has("--disabled") ? false : true,
-      force: bools.has("--force"),
+      graceSeconds: int('--grace'),
+      enabled: bools.has('--disabled') ? false : true,
+      force: bools.has('--force'),
     },
-    int("--count") ?? 3,
+    int('--count') ?? 3
   );
 
-  const dryRun = bools.has("--dry-run");
+  const dryRun = bools.has('--dry-run');
 
-  if (bools.has("--json")) {
+  if (bools.has('--json')) {
     // Write FIRST, then report. Emitting `"written": true` and only then
     // attempting the write means a failed write (EACCES, a full disk, a
     // round-trip rejection) leaves a machine-readable claim on stdout that
@@ -1326,8 +1270,8 @@ function cmdNew(rest: string[]): void {
           content: plan.content,
         },
         null,
-        2,
-      ),
+        2
+      )
     );
     return;
   }
@@ -1342,7 +1286,7 @@ function cmdNew(rest: string[]): void {
   } else {
     plan.fires.forEach((f, i) => {
       console.log(
-        `  ${i === 0 ? "next:    " : "         "} ${toLocalOffsetIso(f)}  (${relativeFromNow(f, now)})`,
+        `  ${i === 0 ? 'next:    ' : '         '} ${toLocalOffsetIso(f)}  (${relativeFromNow(f, now)})`
       );
     });
   }
@@ -1351,13 +1295,13 @@ function cmdNew(rest: string[]): void {
   if (!plan.enabled) {
     console.log(
       `  enabled:  NO${
-        flags.has("--body") || flags.has("--body-file")
-          ? ""
-          : " — placeholder body; fill it in, then `cronfish enable " + plan.slug + "`"
-      }`,
+        flags.has('--body') || flags.has('--body-file')
+          ? ''
+          : ' — placeholder body; fill it in, then `cronfish enable ' + plan.slug + '`'
+      }`
     );
   }
-  console.log("");
+  console.log('');
 
   if (dryRun) {
     console.log(plan.content);
@@ -1367,9 +1311,11 @@ function cmdNew(rest: string[]): void {
 
   commitNewJob(CRON_DIR, plan);
   console.log(
-    `[cronfish] wrote ${plan.relPath}${plan.overwrite ? " (overwrote)" : ""} — validated by loading it back`,
+    `[cronfish] wrote ${plan.relPath}${plan.overwrite ? ' (overwrote)' : ''} — validated by loading it back`
   );
-  console.log(`[cronfish] next: \`cronfish sync\` (a live daemon picks it up within ~1s on its own)`);
+  console.log(
+    `[cronfish] next: \`cronfish sync\` (a live daemon picks it up within ~1s on its own)`
+  );
 }
 
 const NEW_USAGE = `usage: cronfish new <name> (--schedule <expr> | --at <when>) [flags]
@@ -1458,22 +1404,21 @@ set -euo pipefail
 exec cronfish watchdog
 `;
 
-const GITIGNORE_BLOCK = "# cronfish\n.cronfish/\n";
+const GITIGNORE_BLOCK = '# cronfish\n.cronfish/\n';
 
 function ensureGitignoreBlock(): void {
-  const path = join(CONSUMER_ROOT, ".gitignore");
-  let existing = "";
+  const path = join(CONSUMER_ROOT, '.gitignore');
+  let existing = '';
   if (existsSync(path)) {
-    existing = readFileSync(path, "utf-8");
+    existing = readFileSync(path, 'utf-8');
     if (/^\.cronfish\/?\s*$/m.test(existing)) {
       console.log(`[cronfish] init: .gitignore already ignores .cronfish/`);
       return;
     }
   }
-  const sep = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-  const next =
-    existing + sep + (existing.length === 0 ? "" : "\n") + GITIGNORE_BLOCK;
-  writeFileSync(path, next, "utf-8");
+  const sep = existing.length === 0 || existing.endsWith('\n') ? '' : '\n';
+  const next = existing + sep + (existing.length === 0 ? '' : '\n') + GITIGNORE_BLOCK;
+  writeFileSync(path, next, 'utf-8');
   console.log(`[cronfish] init: added .cronfish/ to ${path}`);
 }
 
@@ -1493,7 +1438,7 @@ function retentionToPruneInput(override?: SlugRetention): {
 async function pruneLedgerRows(
   global: SlugRetention,
   perSlug: Record<string, SlugRetention>,
-  opts: { onlySlug?: string; dryRun?: boolean } = {},
+  opts: { onlySlug?: string; dryRun?: boolean } = {}
 ): Promise<LedgerPruneReport | null> {
   // Unlike the read-only peeks above this opens for WRITE, and a sqlite open
   // creates the db — hence a real guard, but a backend-aware one. The
@@ -1513,39 +1458,35 @@ async function pruneLedgerRows(
   }
 }
 
-function printLedgerReport(
-  report: LedgerPruneReport | null,
-  dryRun: boolean,
-): void {
+function printLedgerReport(report: LedgerPruneReport | null, dryRun: boolean): void {
   if (!report || ledgerPruneTotal(report) === 0) return;
-  const verb = dryRun ? "would prune" : "pruned";
+  const verb = dryRun ? 'would prune' : 'pruned';
   console.log(
-    `[cronfish] ${verb} ledger rows: ${report.invocations} invocation(s), ${report.runRequests} run request(s), ${report.missedAlerts} missed alert(s)`,
+    `[cronfish] ${verb} ledger rows: ${report.invocations} invocation(s), ${report.runRequests} run request(s), ${report.missedAlerts} missed alert(s)`
   );
 }
 
 function printPruneReport(report: PruneReport, dryRun: boolean): void {
-  const verb = dryRun ? "would prune" : "pruned";
+  const verb = dryRun ? 'would prune' : 'pruned';
   if (report.totalDeleted === 0) {
-    console.log("[cronfish] prune: nothing to remove");
+    console.log('[cronfish] prune: nothing to remove');
     return;
   }
   for (const s of report.slugs) {
     console.log(
-      `[cronfish] ${verb} ${s.slug}: ${s.deleted.length} log(s), ${formatBytes(s.bytesFreed)} (kept ${s.kept})`,
+      `[cronfish] ${verb} ${s.slug}: ${s.deleted.length} log(s), ${formatBytes(s.bytesFreed)} (kept ${s.kept})`
     );
   }
   console.log(
-    `[cronfish] ${verb} ${report.totalDeleted} log(s) total, ${formatBytes(report.totalBytes)} freed`,
+    `[cronfish] ${verb} ${report.totalDeleted} log(s) total, ${formatBytes(report.totalBytes)} freed`
   );
 }
 
 async function cmdPrune(
   slug: string | undefined,
-  flags: { dryRun: boolean; maxAgeDays?: number; maxRuns?: number },
+  flags: { dryRun: boolean; maxAgeDays?: number; maxRuns?: number }
 ): Promise<void> {
-  const hasFlagOverride =
-    flags.maxAgeDays !== undefined || flags.maxRuns !== undefined;
+  const hasFlagOverride = flags.maxAgeDays !== undefined || flags.maxRuns !== undefined;
   const override: SlugRetention | undefined = hasFlagOverride
     ? { maxAgeDays: flags.maxAgeDays, maxRuns: flags.maxRuns }
     : undefined;
@@ -1560,7 +1501,7 @@ async function cmdPrune(
   ) {
     global = { maxAgeDays: DEFAULT_PRUNE_AGE_DAYS };
     console.log(
-      `[cronfish] no retention configured — using default max_age_days=${DEFAULT_PRUNE_AGE_DAYS}`,
+      `[cronfish] no retention configured — using default max_age_days=${DEFAULT_PRUNE_AGE_DAYS}`
     );
   }
 
@@ -1577,51 +1518,49 @@ async function cmdPrune(
       onlySlug: slug,
       dryRun: flags.dryRun,
     }),
-    flags.dryRun,
+    flags.dryRun
   );
 }
 
 function cmdInit(): void {
   mkdirSync(CRON_DIR, { recursive: true });
   for (const [name, content] of [
-    ["hello.md", INIT_MD],
-    ["touch.ts", INIT_TS],
-    ["ping.sh", INIT_SH],
-    ["watchdog.sh", INIT_WATCHDOG_SH],
+    ['hello.md', INIT_MD],
+    ['touch.ts', INIT_TS],
+    ['ping.sh', INIT_SH],
+    ['watchdog.sh', INIT_WATCHDOG_SH],
   ] as const) {
     const p = join(CRON_DIR, name);
     if (existsSync(p)) {
       console.log(`[cronfish] init: ${p} exists — leaving alone`);
       continue;
     }
-    writeFileSync(p, content, "utf-8");
+    writeFileSync(p, content, 'utf-8');
     console.log(`[cronfish] init: wrote ${p}`);
   }
   ensureGitignoreBlock();
   console.log(
-    "\nNext: edit cron/hello.md, cron/touch.ts, or cron/ping.sh, flip `enabled: true`, run `cronfish sync`." +
-      "\nCreate your first real job with `cronfish new <name> --schedule <expr>` — it validates and previews the fire times before writing.",
+    '\nNext: edit cron/hello.md, cron/touch.ts, or cron/ping.sh, flip `enabled: true`, run `cronfish sync`.' +
+      '\nCreate your first real job with `cronfish new <name> --schedule <expr>` — it validates and previews the fire times before writing.'
   );
 }
 
 function cmdErrors(clear: boolean, slug?: string): void {
   if (clear) {
     const n = clearSentinels(CRON_DIR, slug);
-    console.log(
-      `[cronfish] cleared ${n} sentinel(s)${slug ? ` for ${slug}` : ""}`,
-    );
+    console.log(`[cronfish] cleared ${n} sentinel(s)${slug ? ` for ${slug}` : ''}`);
     return;
   }
   const files = listSentinels(CRON_DIR);
   if (files.length === 0) {
-    console.log("[cronfish] no error sentinels");
+    console.log('[cronfish] no error sentinels');
     return;
   }
   console.log(
-    `[cronfish] ${files.length} error sentinel(s) in cron/.errors/ (clear with \`cronfish errors --clear\`):\n`,
+    `[cronfish] ${files.length} error sentinel(s) in cron/.errors/ (clear with \`cronfish errors --clear\`):\n`
   );
   for (const f of files.sort()) {
-    const body = readFileSync(join(CRON_DIR, ".errors", f), "utf-8").trim();
+    const body = readFileSync(join(CRON_DIR, '.errors', f), 'utf-8').trim();
     console.log(`--- ${f} ---\n${body}\n`);
   }
 }
@@ -1664,7 +1603,7 @@ config: <consumer>/.cronfish.json  →  { "bundle_prefix": "com.example.app",
                                        "bun_path": "/opt/homebrew/bin/bun",
                                        "retention": { "max_age_days": 30, "max_runs": 100 } }
 docs:   https://github.com/goldcaddy77/cronfish
-`,
+`
   );
 }
 
@@ -1672,36 +1611,36 @@ async function main(): Promise<void> {
   const [verb, ...rest] = process.argv.slice(2);
   switch (verb) {
     case undefined:
-    case "--help":
-    case "-h":
-    case "help":
+    case '--help':
+    case '-h':
+    case 'help':
       usage();
       return;
-    case "--version":
-    case "-v":
+    case '--version':
+    case '-v':
       console.log(VERSION);
       return;
-    case "init":
+    case 'init':
       cmdInit();
       return;
-    case "new":
+    case 'new':
       cmdNew(rest);
       return;
-    case "list":
+    case 'list':
       await cmdList();
       return;
-    case "next": {
+    case 'next': {
       const slug = rest[0] && /^\d+$/.test(rest[0]) ? undefined : rest[0];
       const nStr = slug ? rest[1] : rest[0];
       const n = nStr && /^\d+$/.test(nStr) ? parseInt(nStr, 10) : 5;
       cmdNext(slug, n);
       return;
     }
-    case "sync":
+    case 'sync':
       await cmdSync();
       return;
-    case "prune": {
-      const valueFlags = new Set(["--max-age-days", "--max-runs"]);
+    case 'prune': {
+      const valueFlags = new Set(['--max-age-days', '--max-runs']);
       const flag = (name: string): number | undefined => {
         const i = rest.indexOf(name);
         if (i === -1) return undefined;
@@ -1719,86 +1658,86 @@ async function main(): Promise<void> {
           i++; // skip the value
           continue;
         }
-        if (a.startsWith("-")) continue;
+        if (a.startsWith('-')) continue;
         slug = a;
         break;
       }
       await cmdPrune(slug, {
-        dryRun: rest.includes("--dry-run"),
-        maxAgeDays: flag("--max-age-days"),
-        maxRuns: flag("--max-runs"),
+        dryRun: rest.includes('--dry-run'),
+        maxAgeDays: flag('--max-age-days'),
+        maxRuns: flag('--max-runs'),
       });
       return;
     }
-    case "enable":
-      if (!rest[0]) throw new Error("usage: cronfish enable <slug>");
+    case 'enable':
+      if (!rest[0]) throw new Error('usage: cronfish enable <slug>');
       await flipEnabled(rest[0], true);
       return;
-    case "disable":
-      if (!rest[0]) throw new Error("usage: cronfish disable <slug>");
+    case 'disable':
+      if (!rest[0]) throw new Error('usage: cronfish disable <slug>');
       await flipEnabled(rest[0], false);
       return;
-    case "delete":
-      if (!rest[0]) throw new Error("usage: cronfish delete <slug> [--yes]");
-      cmdDelete(rest[0], rest.includes("--yes"));
+    case 'delete':
+      if (!rest[0]) throw new Error('usage: cronfish delete <slug> [--yes]');
+      cmdDelete(rest[0], rest.includes('--yes'));
       return;
-    case "status":
+    case 'status':
       await cmdStatus(rest[0]);
       return;
-    case "errors": {
-      const clear = rest.includes("--clear");
-      const slug = rest.find((a) => !a.startsWith("-"));
+    case 'errors': {
+      const clear = rest.includes('--clear');
+      const slug = rest.find((a) => !a.startsWith('-'));
       cmdErrors(clear, slug);
       return;
     }
-    case "run":
-      if (!rest[0]) throw new Error("usage: cronfish run <slug>");
+    case 'run':
+      if (!rest[0]) throw new Error('usage: cronfish run <slug>');
       await cmdRun(rest[0]);
       return;
-    case "daemon": {
+    case 'daemon': {
       const sub = rest[0];
-      if (sub === "install") {
+      if (sub === 'install') {
         await cmdDaemonInstall();
         return;
       }
-      if (sub === "uninstall") {
+      if (sub === 'uninstall') {
         cmdDaemonUninstall();
         return;
       }
       if (sub !== undefined) {
-        throw new Error("usage: cronfish daemon [install|uninstall]");
+        throw new Error('usage: cronfish daemon [install|uninstall]');
       }
       await cmdDaemon();
       return;
     }
-    case "history":
+    case 'history':
       await cmdHistory(rest);
       return;
-    case "stats":
+    case 'stats':
       await cmdStats(rest);
       return;
-    case "watchdog":
+    case 'watchdog':
       await cmdWatchdog();
       return;
-    case "alerts": {
-      if (rest[0] !== "test") {
+    case 'alerts': {
+      if (rest[0] !== 'test') {
         console.error(`[cronfish] usage: cronfish alerts test [adapter]`);
         process.exit(2);
       }
       await cmdAlertsTest(rest[1]);
       return;
     }
-    case "ui": {
+    case 'ui': {
       const sub = rest[0];
-      if (sub === "install") {
+      if (sub === 'install') {
         cmdUiInstall(rest.slice(1));
         return;
       }
-      if (sub === "uninstall") {
+      if (sub === 'uninstall') {
         cmdUiUninstall();
         return;
       }
-      if (sub === "status") {
+      if (sub === 'status') {
         cmdUiStatus();
         return;
       }

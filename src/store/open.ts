@@ -9,12 +9,12 @@
 // semantics hold for BOTH backends: a missing sqlite file OR an unreachable /
 // misconfigured postgres returns null instead of throwing.
 
-import { existsSync } from "node:fs";
-import { loadStoreConfig, resolveStoreUrl } from "../config.ts";
-import type { CronStore } from "./interface.ts";
-import { dbPath } from "./paths.ts";
-import { PostgresStore, type PostgresPoolOptions } from "./postgres.ts";
-import { openSqliteStore, tryOpenSqliteStore } from "./sqlite.ts";
+import { existsSync } from 'node:fs';
+import { loadStoreConfig, resolveStoreUrl } from '../config.ts';
+import type { CronStore } from './interface.ts';
+import { dbPath } from './paths.ts';
+import { PostgresStore, type PostgresPoolOptions } from './postgres.ts';
+import { openSqliteStore, tryOpenSqliteStore } from './sqlite.ts';
 
 // Is there definitively no store to read — i.e. may a caller skip opening one
 // without risking a false "nothing here"? This only ever answers true for
@@ -34,7 +34,7 @@ import { openSqliteStore, tryOpenSqliteStore } from "./sqlite.ts";
 // never at a call site.
 export function storeDefinitelyAbsent(consumerRoot: string): boolean {
   const cfg = loadStoreConfig(consumerRoot);
-  if (cfg.type === "postgres") return false;
+  if (cfg.type === 'postgres') return false;
   return !existsSync(dbPath(consumerRoot));
 }
 
@@ -47,10 +47,10 @@ export function storeDefinitelyAbsent(consumerRoot: string): boolean {
 // pool (see RUNNER_POOL in postgres.ts).
 export async function openStore(
   consumerRoot: string,
-  opts: { pool?: PostgresPoolOptions } = {},
+  opts: { pool?: PostgresPoolOptions } = {}
 ): Promise<CronStore> {
   const cfg = loadStoreConfig(consumerRoot);
-  if (cfg.type === "postgres") {
+  if (cfg.type === 'postgres') {
     return PostgresStore.open({
       url: resolveStoreUrl(cfg),
       schema: cfg.schema,
@@ -68,10 +68,10 @@ export async function openStore(
 // openStore.
 export async function tryOpenStore(
   consumerRoot: string,
-  opts: { readonly?: boolean; pool?: PostgresPoolOptions } = {},
+  opts: { readonly?: boolean; pool?: PostgresPoolOptions } = {}
 ): Promise<CronStore | null> {
   const cfg = loadStoreConfig(consumerRoot);
-  if (cfg.type === "postgres") {
+  if (cfg.type === 'postgres') {
     try {
       return await PostgresStore.open({
         url: resolveStoreUrl(cfg),

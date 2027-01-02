@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import { Link } from "wouter";
-import { StatusBadge } from "@/components/StatusBadge";
-import { useFetch, type Invocation } from "@/lib/api";
-import { fmtAbsolute, fmtDuration } from "@/lib/fmt";
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'wouter';
+import { StatusBadge } from '@/components/StatusBadge';
+import { useFetch, type Invocation } from '@/lib/api';
+import { fmtAbsolute, fmtDuration } from '@/lib/fmt';
 
 const POLL_MS = 2000;
 
 export function LogViewerPage({ id }: { id: number }): React.ReactElement {
   const inv = useFetch<Invocation>(`/api/invocations/${id}`);
-  const [logText, setLogText] = useState<string>("");
+  const [logText, setLogText] = useState<string>('');
   const [logErr, setLogErr] = useState<string | null>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const followRef = useRef(true);
@@ -31,7 +31,7 @@ export function LogViewerPage({ id }: { id: number }): React.ReactElement {
       } catch (e) {
         if (alive) setLogErr((e as Error).message);
       }
-      if (alive && status === "running") {
+      if (alive && status === 'running') {
         timer = window.setTimeout(tick, POLL_MS);
       }
     }
@@ -61,19 +61,15 @@ export function LogViewerPage({ id }: { id: number }): React.ReactElement {
           </Link>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="font-mono text-2xl tracking-tight">
-            invocation #{id}
-          </h1>
+          <h1 className="font-mono text-2xl tracking-tight">invocation #{id}</h1>
           {inv.data && <StatusBadge status={inv.data.status} />}
-          {status === "running" && (
-            <span className="text-xs text-muted-foreground">
-              live · polling every 2s
-            </span>
+          {status === 'running' && (
+            <span className="text-xs text-muted-foreground">live · polling every 2s</span>
           )}
         </div>
         {inv.data && (
           <p className="mt-1 text-sm text-muted-foreground">
-            {fmtAbsolute(inv.data.started_at)} · {inv.data.trigger} ·{" "}
+            {fmtAbsolute(inv.data.started_at)} · {inv.data.trigger} ·{' '}
             {fmtDuration(inv.data.duration_ms)}
           </p>
         )}
@@ -90,9 +86,7 @@ export function LogViewerPage({ id }: { id: number }): React.ReactElement {
         onScroll={onScroll}
         className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground/90"
       >
-        {logText || (
-          <span className="text-muted-foreground">(no log output yet)</span>
-        )}
+        {logText || <span className="text-muted-foreground">(no log output yet)</span>}
       </pre>
     </div>
   );

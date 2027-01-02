@@ -20,7 +20,7 @@
 // does julianday() duration math, Postgres uses EXTRACT(EPOCH FROM (…)) over
 // the TEXT columns cast to timestamptz.
 
-import { scheduleKind, type ScheduleKind } from "../next-run.ts";
+import { scheduleKind, type ScheduleKind } from '../next-run.ts';
 
 export interface PgQuery {
   text: string;
@@ -33,10 +33,10 @@ const PG_IDENTIFIER = /^[a-z_][a-z0-9_]*$/i;
 // Bind params can't carry identifiers, so this once-at-construction check is
 // the injection guard. The strict pattern excludes the `"` char, so no
 // quote-doubling is needed.
-export function assertPgIdentifier(value: string, role = "schema"): void {
+export function assertPgIdentifier(value: string, role = 'schema'): void {
   if (!PG_IDENTIFIER.test(value)) {
     throw new Error(
-      `cronfish postgres ${role} "${value}" is not a valid identifier — use letters, digits, and underscores, starting with a letter or underscore (${PG_IDENTIFIER.source}).`,
+      `cronfish postgres ${role} "${value}" is not a valid identifier — use letters, digits, and underscores, starting with a letter or underscore (${PG_IDENTIFIER.source}).`
     );
   }
 }
@@ -44,7 +44,7 @@ export function assertPgIdentifier(value: string, role = "schema"): void {
 // The full set of query builders bound to one validated schema. Built once per
 // PostgresStore; every table reference is `"<schema>"."<table>"`.
 export function buildPostgresQueries(schema: string) {
-  assertPgIdentifier(schema, "schema");
+  assertPgIdentifier(schema, 'schema');
   const s = `"${schema}"`;
   const jobs = `${s}.cron_jobs`;
   const inv = `${s}.cron_invocations`;
@@ -195,9 +195,21 @@ export function buildPostgresQueries(schema: string) {
         file_mtime = COALESCE(EXCLUDED.file_mtime, ${jobs}.file_mtime),
         file_size = COALESCE(EXCLUDED.file_size, ${jobs}.file_size)`,
       values: [
-        p.slug, p.kind, p.schedule, p.enabled, p.timeout_s, p.retries,
-        p.concurrency, p.model, p.description, p.now, p.state, p.schedule_kind,
-        p.file_path, p.file_mtime, p.file_size,
+        p.slug,
+        p.kind,
+        p.schedule,
+        p.enabled,
+        p.timeout_s,
+        p.retries,
+        p.concurrency,
+        p.model,
+        p.description,
+        p.now,
+        p.state,
+        p.schedule_kind,
+        p.file_path,
+        p.file_mtime,
+        p.file_size,
       ],
     }),
 
@@ -206,7 +218,7 @@ export function buildPostgresQueries(schema: string) {
       values: [now],
     }),
     markDeletedExcept: (now: string, slugs: string[]): PgQuery => {
-      const placeholders = slugs.map((_, i) => `$${i + 2}`).join(",");
+      const placeholders = slugs.map((_, i) => `$${i + 2}`).join(',');
       return {
         text: `UPDATE ${jobs} SET deleted_at = $1, state = 'deleted' WHERE deleted_at IS NULL AND slug NOT IN (${placeholders})`,
         values: [now, ...slugs],
@@ -285,8 +297,16 @@ export function buildPostgresQueries(schema: string) {
            result_truncated = $9
        WHERE id = $10`,
       values: [
-        p.now, p.status, p.exit_code, p.duration_ms, p.attempt,
-        p.result_summary, p.result_ok, p.result_json, p.result_truncated, p.id,
+        p.now,
+        p.status,
+        p.exit_code,
+        p.duration_ms,
+        p.attempt,
+        p.result_summary,
+        p.result_ok,
+        p.result_json,
+        p.result_truncated,
+        p.id,
       ],
     }),
     listRunning: (): PgQuery => ({
@@ -302,16 +322,12 @@ export function buildPostgresQueries(schema: string) {
       text: `UPDATE ${inv}
          SET status = 'crashed',
              finished_at = $1,
-             duration_ms = GREATEST(0, ${durMs("started_at", "$2")}),
+             duration_ms = GREATEST(0, ${durMs('started_at', '$2')}),
              exit_code = NULL
          WHERE id = $3 AND status = 'running'`,
       values: [now, now, id],
     }),
-    setInvocationAlert: (
-      id: number,
-      status: string,
-      error: string | null,
-    ): PgQuery => ({
+    setInvocationAlert: (id: number, status: string, error: string | null): PgQuery => ({
       text: `UPDATE ${inv} SET alert_status = $1, alert_error = $2 WHERE id = $3`,
       values: [status, error, id],
     }),
@@ -342,11 +358,7 @@ export function buildPostgresQueries(schema: string) {
       text: `SELECT fired_at FROM ${missed} WHERE job_id = $1 ORDER BY fired_at DESC LIMIT 1`,
       values: [jobId],
     }),
-    recordMissedAlert: (
-      jobId: number,
-      expectedAt: string,
-      now: string,
-    ): PgQuery => ({
+    recordMissedAlert: (jobId: number, expectedAt: string, now: string): PgQuery => ({
       text: `INSERT INTO ${missed} (job_id, expected_at, fired_at) VALUES ($1, $2, $3) RETURNING id`,
       values: [jobId, expectedAt, now],
     }),
@@ -418,11 +430,7 @@ export function buildPostgresQueries(schema: string) {
     }),
 
     // --- Reporting ---
-    listRunHistory: (
-      slug: string | null,
-      since: string | null,
-      limit: number,
-    ): PgQuery => ({
+    listRunHistory: (slug: string | null, since: string | null, limit: number): PgQuery => ({
       text: `SELECT i.id, j.slug, i.started_at, i.finished_at, i.status, i.trigger,
               i.attempt, i.duration_ms, i.scheduled_for, i.exit_code,
               i.result_summary, i.log_path
@@ -474,7 +482,7 @@ export function buildPostgresQueries(schema: string) {
              last.id             AS last_invocation_id,
              CASE
                WHEN last.finished_at IS NULL THEN NULL
-               ELSE ${durMs("last.started_at", "last.finished_at")}
+               ELSE ${durMs('last.started_at', 'last.finished_at')}
              END AS last_duration_ms
       FROM ${jobs} j
       LEFT JOIN ${inv} last
@@ -502,7 +510,7 @@ export function buildPostgresQueries(schema: string) {
       text: `SELECT i.*,
         CASE
           WHEN i.finished_at IS NULL THEN NULL
-          ELSE ${durMs("i.started_at", "i.finished_at")}
+          ELSE ${durMs('i.started_at', 'i.finished_at')}
         END AS duration_ms
       FROM ${inv} i
       JOIN ${jobs} j ON j.id = i.job_id
@@ -515,7 +523,7 @@ export function buildPostgresQueries(schema: string) {
       text: `SELECT i.*, j.slug AS slug,
         CASE
           WHEN i.finished_at IS NULL THEN NULL
-          ELSE ${durMs("i.started_at", "i.finished_at")}
+          ELSE ${durMs('i.started_at', 'i.finished_at')}
         END AS duration_ms
       FROM ${inv} i
       JOIN ${jobs} j ON j.id = i.job_id
@@ -527,7 +535,7 @@ export function buildPostgresQueries(schema: string) {
       text: `SELECT i.*, j.slug AS slug,
         CASE
           WHEN i.finished_at IS NULL THEN NULL
-          ELSE ${durMs("i.started_at", "i.finished_at")}
+          ELSE ${durMs('i.started_at', 'i.finished_at')}
         END AS duration_ms
       FROM ${inv} i
       JOIN ${jobs} j ON j.id = i.job_id
@@ -559,11 +567,7 @@ export function buildPostgresQueries(schema: string) {
       text: `SELECT COUNT(*) AS n FROM ${req} WHERE job_id = $1 AND requested_at < $2`,
       values: [job, cutoff],
     }),
-    pruneCountInvocations: (
-      job: number,
-      cutoff: string,
-      runningCutoff: string,
-    ): PgQuery => ({
+    pruneCountInvocations: (job: number, cutoff: string, runningCutoff: string): PgQuery => ({
       text: `SELECT COUNT(*) AS n FROM ${inv} WHERE job_id = $1 AND started_at < $2
         AND NOT (status = 'running' AND started_at >= $3)`,
       values: [job, cutoff, runningCutoff],
@@ -576,22 +580,14 @@ export function buildPostgresQueries(schema: string) {
       text: `DELETE FROM ${req} WHERE job_id = $1 AND requested_at < $2`,
       values: [job, cutoff],
     }),
-    pruneNullRunRequestRefs: (
-      job: number,
-      cutoff: string,
-      runningCutoff: string,
-    ): PgQuery => ({
+    pruneNullRunRequestRefs: (job: number, cutoff: string, runningCutoff: string): PgQuery => ({
       text: `UPDATE ${req} SET invocation_id = NULL
            WHERE job_id = $1 AND invocation_id IN
              (SELECT id FROM ${inv} WHERE job_id = $1 AND started_at < $2
                AND NOT (status = 'running' AND started_at >= $3))`,
       values: [job, cutoff, runningCutoff],
     }),
-    pruneDeleteInvocations: (
-      job: number,
-      cutoff: string,
-      runningCutoff: string,
-    ): PgQuery => ({
+    pruneDeleteInvocations: (job: number, cutoff: string, runningCutoff: string): PgQuery => ({
       text: `DELETE FROM ${inv} WHERE job_id = $1 AND started_at < $2
         AND NOT (status = 'running' AND started_at >= $3)`,
       values: [job, cutoff, runningCutoff],

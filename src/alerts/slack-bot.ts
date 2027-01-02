@@ -10,11 +10,11 @@
 // real outcome in the JSON `ok`/`error` fields — so this adapter parses the
 // body and throws on `ok:false`, not just on a bad status.
 
-import { buildSlackBlocks } from "./slack.ts";
-import type { Adapter, AlertPayload, AlertsConfig } from "./types.ts";
+import { buildSlackBlocks } from './slack.ts';
+import type { Adapter, AlertPayload, AlertsConfig } from './types.ts';
 
-const DEFAULT_TOKEN_ENV = "CRONFISH_SLACK_BOT_TOKEN";
-const POST_MESSAGE_URL = "https://slack.com/api/chat.postMessage";
+const DEFAULT_TOKEN_ENV = 'CRONFISH_SLACK_BOT_TOKEN';
+const POST_MESSAGE_URL = 'https://slack.com/api/chat.postMessage';
 
 export interface SlackBotAdapterOptions {
   botToken?: string;
@@ -23,33 +23,31 @@ export interface SlackBotAdapterOptions {
 }
 
 export function createSlackBotAdapter(
-  cfg: AlertsConfig["slack_bot"] = {},
-  opts: SlackBotAdapterOptions = {},
+  cfg: AlertsConfig['slack_bot'] = {},
+  opts: SlackBotAdapterOptions = {}
 ): Adapter {
   const tokenEnv = cfg.bot_token_env ?? DEFAULT_TOKEN_ENV;
   const fetchFn = opts.fetchFn ?? fetch;
   return {
-    name: "slack_bot",
+    name: 'slack_bot',
     async notify(payload: AlertPayload): Promise<void> {
       const token = opts.botToken ?? process.env[tokenEnv];
       if (!token) {
         throw new Error(`slack-bot adapter: env var ${tokenEnv} not set`);
       }
       const channel =
-        opts.channel ??
-        (cfg.channel_env ? process.env[cfg.channel_env] : undefined) ??
-        cfg.channel;
+        opts.channel ?? (cfg.channel_env ? process.env[cfg.channel_env] : undefined) ?? cfg.channel;
       if (!channel) {
         throw new Error(
-          "slack-bot adapter: no channel configured " +
-            "(set alerts.slack_bot.channel or alerts.slack_bot.channel_env)",
+          'slack-bot adapter: no channel configured ' +
+            '(set alerts.slack_bot.channel or alerts.slack_bot.channel_env)'
         );
       }
       const blocks = buildSlackBlocks(payload);
       const res = await fetchFn(POST_MESSAGE_URL, {
-        method: "POST",
+        method: 'POST',
         headers: {
-          "content-type": "application/json; charset=utf-8",
+          'content-type': 'application/json; charset=utf-8',
           authorization: `Bearer ${token}`,
         },
         // `text` is the notification/accessibility fallback Slack shows when
@@ -61,9 +59,9 @@ export function createSlackBotAdapter(
         }),
       });
       if (!res.ok) {
-        const body = await res.text().catch(() => "");
+        const body = await res.text().catch(() => '');
         throw new Error(
-          `slack-bot adapter: chat.postMessage returned ${res.status} ${body.slice(0, 200)}`,
+          `slack-bot adapter: chat.postMessage returned ${res.status} ${body.slice(0, 200)}`
         );
       }
       const data = (await res.json().catch(() => ({}))) as {
@@ -72,7 +70,7 @@ export function createSlackBotAdapter(
       };
       if (!data.ok) {
         throw new Error(
-          `slack-bot adapter: chat.postMessage failed: ${data.error ?? "unknown error"}`,
+          `slack-bot adapter: chat.postMessage failed: ${data.error ?? 'unknown error'}`
         );
       }
     },
