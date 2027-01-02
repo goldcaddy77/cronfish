@@ -33,7 +33,7 @@ function importGraph(entry: string): string[] {
     if (seen.has(file) || !existsSync(file)) continue;
     seen.add(file);
     const source = readFileSync(file, "utf-8");
-    for (const m of source.matchAll(/from\s+"(\.[^"]+)"/g)) {
+    for (const m of source.matchAll(/from\s+["'](\.[^"']+)["']/g)) {
       queue.push(resolve(dirname(file), m[1]));
     }
   }
