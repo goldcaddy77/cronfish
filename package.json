@@ -19,8 +19,8 @@
     "test": "bun test",
     "build:ui": "cd ui && bun install && bun run build",
     "check:static": "bun --check && oxlint",
-    "format:check": "oxfmt --check",
-    "check": "bun run check:static && bun test",
+    "format:check": "bun scripts/format-check.ts",
+    "check": "bun run check:static && bun run format:check && bun test",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },
   "files": [

@@ -6,7 +6,8 @@
 
 1. `bun --check`: type-checks `src`, `test`, `examples` and `templates` (root `tsconfig.json`).
 2. `oxlint`: lints with `.oxlintrc.json` (oxlint 1.100.0, pinned).
-3. `bun test`.
+3. `bun run format:check`: `oxfmt --check` (`.oxfmtrc.json`, oxfmt pinned) on the code and style files changed against `origin/main`, by explicit path (`scripts/format-check.ts`). It is off, and says so, until `.git-blame-ignore-revs` exists at the repo root.
+4. `bun test`.
 
 Steps 1 and 2 are also available alone as `bun run check:static`. It needs Bun 1.5 or newer, because `bun check` arrived in 1.5.
 
