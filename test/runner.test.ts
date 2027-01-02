@@ -23,7 +23,7 @@ import {
   tryAcquireJobLock,
 } from "../src/runner.ts";
 import { reconcileOrphanedRuns } from "../src/daemon.ts";
-import { isGroupAlive, readGroupRecord } from "../src/run-group.ts";
+import { isGroupAlive, isPidAlive, readGroupRecord } from "../src/run-group.ts";
 import { MAX_SUMMARY } from "../src/result.ts";
 import { errorSummary } from "../src/ts-shim.ts";
 import { Database } from "bun:sqlite";
@@ -1094,7 +1094,11 @@ describe("runner — timeout, stop signal, thrown error", () => {
     closeSync(fd);
     expect(r).toEqual({ code: 124, timedOut: true });
     const pid = parseInt(readFileSync(pidFile, "utf-8"), 10);
-    expect(() => process.kill(pid, 0)).toThrow();
+    // The SIGKILL is sent, but on a busy machine the process can stay visible
+    // for a moment. Left alone it would live 30s, so 5s still proves the kill.
+    const deadline = Date.now() + 5_000;
+    while (isPidAlive(pid) && Date.now() < deadline) await Bun.sleep(20);
+    expect(isPidAlive(pid)).toBe(false);
   }, 10_000);
 
   // The ledger write of a stopped runner: waits for it, but only so long.
