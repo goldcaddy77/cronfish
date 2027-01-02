@@ -86,10 +86,15 @@ describe('format:check', () => {
     });
 
     test('passes when the only changed code file is on the ignore list', () => {
-      mkdirSync(join(dir, 'ui', 'dist'), { recursive: true });
-      writeFileSync(join(dir, 'ui', 'dist', 'a.js'), bad);
-      const result = check(dir);
-      rmSync(join(dir, 'ui'), { recursive: true });
+      // Its own repo, with origin/main at HEAD: in the shared one src/new.ts is
+      // changed too, so oxfmt would always have a file to check.
+      const own = makeRepo();
+      git(own, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      writeFileSync(join(own, '.git-blame-ignore-revs'), '');
+      mkdirSync(join(own, 'ui', 'dist'), { recursive: true });
+      writeFileSync(join(own, 'ui', 'dist', 'a.js'), bad);
+      const result = check(own);
+      expect(result.out).not.toContain('no changed code or style files');
       expect(result.code).toBe(0);
     });
 
@@ -124,6 +129,10 @@ describe('format:check', () => {
     let result: ReturnType<typeof check>;
     try {
       made = makeRepo();
+      // The check is on and has one bad file to name, so a check that looked at
+      // the inherited repo instead would be seen.
+      writeFileSync(join(made, '.git-blame-ignore-revs'), '');
+      writeFileSync(join(made, 'bad.ts'), bad);
       result = check(made);
     } finally {
       if (saved === undefined) delete process.env.GIT_DIR;
@@ -133,6 +142,7 @@ describe('format:check', () => {
     expect(git(other, 'rev-parse', 'HEAD')).toBe(headBefore);
     expect(git(other, 'rev-list', '--count', 'HEAD')).toBe('1');
     expect(git(made, 'rev-list', '--count', 'HEAD')).toBe('2');
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('bad.ts');
   });
 });
