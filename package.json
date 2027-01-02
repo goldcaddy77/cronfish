@@ -19,6 +19,7 @@
     "test": "bun test",
     "build:ui": "cd ui && bun install && bun run build",
     "check:static": "bun --check && oxlint",
+    "format:check": "oxfmt --check",
     "check": "bun run check:static && bun test",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },
@@ -63,6 +64,7 @@
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
+    "oxfmt": "0.85.0",
     "oxlint": "1.100.0"
   }
 }
