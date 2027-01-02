@@ -1,15 +1,11 @@
-import { Link } from "wouter";
-import { InvocationsTable } from "@/components/InvocationsTable";
-import { useFetch, type Invocation, type Job } from "@/lib/api";
+import { Link } from 'wouter';
+import { InvocationsTable } from '@/components/InvocationsTable';
+import { useFetch, type Invocation, type Job } from '@/lib/api';
 
-export function InvocationsPage({
-  slug,
-}: {
-  slug: string;
-}): React.ReactElement {
+export function InvocationsPage({ slug }: { slug: string }): React.ReactElement {
   const job = useFetch<Job>(`/api/jobs/${encodeURIComponent(slug)}`);
   const invs = useFetch<Invocation[]>(
-    `/api/jobs/${encodeURIComponent(slug)}/invocations?limit=100`,
+    `/api/jobs/${encodeURIComponent(slug)}/invocations?limit=100`
   );
 
   return (
@@ -21,21 +17,13 @@ export function InvocationsPage({
         >
           ← all jobs
         </Link>
-        <h1 className="font-mono text-2xl tracking-tight">
-          {job.data?.filename ?? slug}
-        </h1>
+        <h1 className="font-mono text-2xl tracking-tight">{job.data?.filename ?? slug}</h1>
         {job.data?.description && (
-          <p className="mt-1 text-sm text-muted-foreground">
-            {job.data.description}
-          </p>
+          <p className="mt-1 text-sm text-muted-foreground">{job.data.description}</p>
         )}
       </header>
 
-      <InvocationsTable
-        invocations={invs.data}
-        loading={invs.loading}
-        error={invs.error}
-      />
+      <InvocationsTable invocations={invs.data} loading={invs.loading} error={invs.error} />
     </div>
   );
 }

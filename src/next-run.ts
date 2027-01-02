@@ -12,19 +12,17 @@
 // interval → cron recomputes from now because cron always does. Never-run
 // jobs are due immediately (the daemon's first sight of a job runs it).
 
-import { Cron } from "croner";
-import { dispatchSchedule } from "./schedule.ts";
+import { Cron } from 'croner';
+import { dispatchSchedule } from './schedule.ts';
 
 // Persisted classification for cron_jobs.schedule_kind. 'once' is reserved
 // for one-time jobs (a next_run_at with no recurrence), which have no
 // `schedule:` at all — so it never comes out of this function.
-export type ScheduleKind = "interval" | "cron" | "once" | "manual";
+export type ScheduleKind = 'interval' | 'cron' | 'once' | 'manual';
 
-export function scheduleKind(
-  schedule: string | number | undefined,
-): Exclude<ScheduleKind, "once"> {
+export function scheduleKind(schedule: string | number | undefined): Exclude<ScheduleKind, 'once'> {
   const d = dispatchSchedule(schedule);
-  if (d.kind === "seconds") return "interval";
+  if (d.kind === 'seconds') return 'interval';
   return d.kind; // "cron" | "manual"
 }
 
@@ -40,11 +38,11 @@ export function computeNextRun(
   schedule: string | number | undefined,
   lastRun: Date | null,
   now: Date,
-  opts?: NextRunOptions,
+  opts?: NextRunOptions
 ): Date | null {
   const d = dispatchSchedule(schedule);
-  if (d.kind === "manual") return null;
-  if (d.kind === "seconds") {
+  if (d.kind === 'manual') return null;
+  if (d.kind === 'seconds') {
     if (!lastRun) return now;
     const candidate = lastRun.getTime() + d.value * 1000;
     return new Date(Math.max(now.getTime(), candidate));
@@ -54,7 +52,7 @@ export function computeNextRun(
   const next = new Cron(d.expr, { timezone: opts?.timezone }).nextRun(now);
   if (!next) {
     throw new Error(
-      `schedule: cron "${d.expr}" has no future occurrence after ${now.toISOString()}`,
+      `schedule: cron "${d.expr}" has no future occurrence after ${now.toISOString()}`
     );
   }
   return next;

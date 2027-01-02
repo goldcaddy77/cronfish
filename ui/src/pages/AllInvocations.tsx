@@ -1,8 +1,8 @@
-import { InvocationsTable } from "@/components/InvocationsTable";
-import { useFetch, type Invocation } from "@/lib/api";
+import { InvocationsTable } from '@/components/InvocationsTable';
+import { useFetch, type Invocation } from '@/lib/api';
 
 export function AllInvocationsPage(): React.ReactElement {
-  const invs = useFetch<Invocation[]>("/api/invocations?limit=200");
+  const invs = useFetch<Invocation[]>('/api/invocations?limit=200');
 
   return (
     <div className="space-y-4">
@@ -13,12 +13,7 @@ export function AllInvocationsPage(): React.ReactElement {
         </p>
       </header>
 
-      <InvocationsTable
-        invocations={invs.data}
-        loading={invs.loading}
-        error={invs.error}
-        showJob
-      />
+      <InvocationsTable invocations={invs.data} loading={invs.loading} error={invs.error} showJob />
     </div>
   );
 }

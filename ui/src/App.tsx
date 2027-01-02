@@ -1,10 +1,10 @@
-import { Link, Route, Switch } from "wouter";
-import { Separator } from "@/components/ui/separator";
-import { DaemonBanner } from "@/components/DaemonBanner";
-import { JobsPage } from "./pages/Jobs";
-import { InvocationsPage } from "./pages/Invocations";
-import { AllInvocationsPage } from "./pages/AllInvocations";
-import { LogViewerPage } from "./pages/LogViewer";
+import { Link, Route, Switch } from 'wouter';
+import { Separator } from '@/components/ui/separator';
+import { DaemonBanner } from '@/components/DaemonBanner';
+import { JobsPage } from './pages/Jobs';
+import { InvocationsPage } from './pages/Invocations';
+import { AllInvocationsPage } from './pages/AllInvocations';
+import { LogViewerPage } from './pages/LogViewer';
 
 export default function App(): React.ReactElement {
   return (
@@ -51,16 +51,10 @@ export default function App(): React.ReactElement {
           <Route path="/" component={JobsPage} />
           <Route path="/runs" component={AllInvocationsPage} />
           <Route path="/jobs/:slug">
-            {(params) => (
-              <InvocationsPage
-                slug={decodeURIComponent(params.slug as string)}
-              />
-            )}
+            {(params) => <InvocationsPage slug={decodeURIComponent(params.slug as string)} />}
           </Route>
           <Route path="/invocations/:id">
-            {(params) => (
-              <LogViewerPage id={parseInt(params.id as string, 10)} />
-            )}
+            {(params) => <LogViewerPage id={parseInt(params.id as string, 10)} />}
           </Route>
           <Route>
             <p className="text-sm text-muted-foreground">not found</p>

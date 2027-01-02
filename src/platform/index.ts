@@ -2,13 +2,13 @@
 // Task Scheduler backends can hang off the same interface without touching
 // cli.ts.
 
-import * as launchd from "./launchd.ts";
+import * as launchd from './launchd.ts';
 
 export type Platform = typeof launchd;
 
 export function platform(): Platform {
-  if (process.platform === "darwin") return launchd;
+  if (process.platform === 'darwin') return launchd;
   throw new Error(
-    `cronfish currently supports macOS only (got ${process.platform}). Linux/Windows are on the roadmap.`,
+    `cronfish currently supports macOS only (got ${process.platform}). Linux/Windows are on the roadmap.`
   );
 }

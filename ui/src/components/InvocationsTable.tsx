@@ -1,6 +1,6 @@
-import { useState, Fragment } from "react";
-import { Link, useLocation } from "wouter";
-import { Skeleton } from "@/components/ui/skeleton";
+import { useState, Fragment } from 'react';
+import { Link, useLocation } from 'wouter';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
   TableBody,
@@ -8,29 +8,25 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { StatusBadge } from "@/components/StatusBadge";
-import type { Invocation } from "@/lib/api";
-import { fmtAbsolute, fmtDuration, fmtRelative } from "@/lib/fmt";
+} from '@/components/ui/table';
+import { Badge } from '@/components/ui/badge';
+import { StatusBadge } from '@/components/StatusBadge';
+import type { Invocation } from '@/lib/api';
+import { fmtAbsolute, fmtDuration, fmtRelative } from '@/lib/fmt';
 
 // 'catchup' (the coalesced post-downtime run) gets a distinct color so a
 // machine that slept through its schedule is visible at a glance.
-const TRIGGER_CLS: Record<Invocation["trigger"], string | undefined> = {
+const TRIGGER_CLS: Record<Invocation['trigger'], string | undefined> = {
   schedule: undefined,
   manual:
-    "border-[color-mix(in_oklch,var(--info)_40%,transparent)] bg-[color-mix(in_oklch,var(--info)_12%,transparent)] text-[var(--info)]",
+    'border-[color-mix(in_oklch,var(--info)_40%,transparent)] bg-[color-mix(in_oklch,var(--info)_12%,transparent)] text-[var(--info)]',
   retry:
-    "border-[color-mix(in_oklch,var(--warning)_45%,transparent)] bg-[color-mix(in_oklch,var(--warning)_15%,transparent)] text-[var(--warning)]",
+    'border-[color-mix(in_oklch,var(--warning)_45%,transparent)] bg-[color-mix(in_oklch,var(--warning)_15%,transparent)] text-[var(--warning)]',
   catchup:
-    "border-[color-mix(in_oklch,var(--catchup,#9333ea)_40%,transparent)] bg-[color-mix(in_oklch,var(--catchup,#9333ea)_12%,transparent)] text-[var(--catchup,#9333ea)]",
+    'border-[color-mix(in_oklch,var(--catchup,#9333ea)_40%,transparent)] bg-[color-mix(in_oklch,var(--catchup,#9333ea)_12%,transparent)] text-[var(--catchup,#9333ea)]',
 };
 
-function TriggerBadge({
-  trigger,
-}: {
-  trigger: Invocation["trigger"];
-}): React.ReactElement {
+function TriggerBadge({ trigger }: { trigger: Invocation['trigger'] }): React.ReactElement {
   return (
     <Badge variant="outline" className={TRIGGER_CLS[trigger]}>
       {trigger}
@@ -47,10 +43,7 @@ function OkIndicator({ ok }: { ok: 0 | 1 | null }): React.ReactElement {
     );
   if (ok === 0)
     return (
-      <span
-        title="result_ok=false"
-        className="font-mono text-[var(--destructive,#dc2626)]"
-      >
+      <span title="result_ok=false" className="font-mono text-[var(--destructive,#dc2626)]">
         ✗
       </span>
     );
@@ -58,7 +51,7 @@ function OkIndicator({ ok }: { ok: 0 | 1 | null }): React.ReactElement {
 }
 
 function prettyJson(raw: string | null): string {
-  if (!raw) return "";
+  if (!raw) return '';
   try {
     return JSON.stringify(JSON.parse(raw), null, 2);
   } catch {
@@ -129,10 +122,7 @@ export function InvocationsTable({
             ))}
           {invocations?.length === 0 && (
             <TableRow className="hover:bg-transparent">
-              <TableCell
-                colSpan={cols}
-                className="py-10 text-center text-muted-foreground"
-              >
+              <TableCell colSpan={cols} className="py-10 text-center text-muted-foreground">
                 No invocations recorded yet.
               </TableCell>
             </TableRow>
@@ -142,14 +132,9 @@ export function InvocationsTable({
             const hasJson = inv.result_json !== null;
             return (
               <Fragment key={inv.id}>
-                <TableRow
-                  onClick={() => toggle(inv.id)}
-                  className="cursor-pointer"
-                >
+                <TableRow onClick={() => toggle(inv.id)} className="cursor-pointer">
                   <TableCell className="text-muted-foreground/60">
-                    <span className="font-mono text-xs">
-                      {isOpen ? "▾" : "▸"}
-                    </span>
+                    <span className="font-mono text-xs">{isOpen ? '▾' : '▸'}</span>
                   </TableCell>
                   <TableCell
                     className="font-mono text-xs text-muted-foreground"
@@ -161,10 +146,7 @@ export function InvocationsTable({
                     <span className="hover:underline">#{inv.id}</span>
                   </TableCell>
                   {showJob && inv.slug && (
-                    <TableCell
-                      className="font-mono text-xs"
-                      onClick={(e) => e.stopPropagation()}
-                    >
+                    <TableCell className="font-mono text-xs" onClick={(e) => e.stopPropagation()}>
                       <Link
                         to={`/jobs/${encodeURIComponent(inv.slug)}`}
                         className="text-muted-foreground hover:text-foreground hover:underline"
@@ -183,9 +165,7 @@ export function InvocationsTable({
                     <OkIndicator ok={inv.result_ok} />
                   </TableCell>
                   <TableCell className="max-w-sm truncate text-sm text-foreground/90">
-                    {inv.result_summary ?? (
-                      <span className="text-muted-foreground/60">—</span>
-                    )}
+                    {inv.result_summary ?? <span className="text-muted-foreground/60">—</span>}
                     {inv.result_truncated === 1 && (
                       <span
                         title="result may be truncated — sentinel matched a possibly-truncated tail line"
@@ -207,7 +187,7 @@ export function InvocationsTable({
                           <span className="inline-flex items-center gap-1">
                             trigger: <TriggerBadge trigger={inv.trigger} />
                           </span>
-                          <span>exit: {inv.exit_code ?? "—"}</span>
+                          <span>exit: {inv.exit_code ?? '—'}</span>
                           <Link
                             to={`/invocations/${inv.id}`}
                             className="text-foreground hover:underline"
@@ -218,8 +198,8 @@ export function InvocationsTable({
                         </div>
                         {inv.result_truncated === 1 && (
                           <div className="rounded border border-[var(--warning,#d97706)]/40 bg-[var(--warning,#d97706)]/10 p-2 text-xs text-[var(--warning,#d97706)]">
-                            result may be truncated — the sentinel matched a
-                            possibly-truncated tail line.
+                            result may be truncated — the sentinel matched a possibly-truncated tail
+                            line.
                           </div>
                         )}
                         {hasJson ? (

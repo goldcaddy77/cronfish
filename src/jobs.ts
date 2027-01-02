@@ -4,8 +4,8 @@
 // Every field validates: missing → undefined (defaults applied elsewhere),
 // wrong type → throw with file + key + expected + got.
 
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, extname, join, relative } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { basename, extname, join, relative } from 'node:path';
 import {
   parseFrontmatter,
   parseShellFrontmatter,
@@ -13,15 +13,11 @@ import {
   FrontmatterError,
   type Scalar,
   type TsJobConfigShape,
-} from "./frontmatter.ts";
-import {
-  DEFAULT_GRACE_SECONDS,
-  isOneTimePath,
-  parseRunAt,
-} from "./oneTime.ts";
+} from './frontmatter.ts';
+import { DEFAULT_GRACE_SECONDS, isOneTimePath, parseRunAt } from './oneTime.ts';
 
-export type JobKind = "md" | "ts" | "sh";
-export type Concurrency = "skip" | "queue";
+export type JobKind = 'md' | 'ts' | 'sh';
+export type Concurrency = 'skip' | 'queue';
 
 export interface OnFailure {
   notify?: string;
@@ -86,35 +82,22 @@ export interface JobMeta {
 export class JobValidationError extends Error {
   constructor(path: string, message: string) {
     super(`${path}: ${message}`);
-    this.name = "JobValidationError";
+    this.name = 'JobValidationError';
   }
 }
 
-function asString(
-  path: string,
-  key: string,
-  val: Scalar | undefined,
-): string | undefined {
+function asString(path: string, key: string, val: Scalar | undefined): string | undefined {
   if (val === undefined) return undefined;
-  if (typeof val !== "string") {
-    throw new JobValidationError(
-      path,
-      `${key} must be a string, got ${typeof val}: ${val}`,
-    );
+  if (typeof val !== 'string') {
+    throw new JobValidationError(path, `${key} must be a string, got ${typeof val}: ${val}`);
   }
   return val;
 }
 
-function asScheduleInput(
-  path: string,
-  val: Scalar | undefined,
-): string | number | undefined {
+function asScheduleInput(path: string, val: Scalar | undefined): string | number | undefined {
   if (val === undefined) return undefined;
-  if (typeof val === "boolean") {
-    throw new JobValidationError(
-      path,
-      `schedule must be a string or number, got boolean`,
-    );
+  if (typeof val === 'boolean') {
+    throw new JobValidationError(path, `schedule must be a string or number, got boolean`);
   }
   return val;
 }
@@ -123,14 +106,11 @@ function asPositiveInt(
   path: string,
   key: string,
   val: Scalar | undefined,
-  { min }: { min: number },
+  { min }: { min: number }
 ): number | undefined {
   if (val === undefined) return undefined;
-  if (typeof val !== "number" || !Number.isInteger(val)) {
-    throw new JobValidationError(
-      path,
-      `${key} must be an integer, got ${typeof val}: ${val}`,
-    );
+  if (typeof val !== 'number' || !Number.isInteger(val)) {
+    throw new JobValidationError(path, `${key} must be an integer, got ${typeof val}: ${val}`);
   }
   if (val < min) {
     throw new JobValidationError(path, `${key} must be >= ${min}, got ${val}`);
@@ -142,17 +122,13 @@ function asPositiveInt(
 // undefined, meaning "not declared". An explicit empty `[]` stays `[]`,
 // meaning "declared but empty". Every item must be a non-empty string; the
 // frontmatter parser already produced a string[] so this is mostly a guard.
-function asStringList(
-  path: string,
-  key: string,
-  val: string[] | undefined,
-): string[] | undefined {
+function asStringList(path: string, key: string, val: string[] | undefined): string[] | undefined {
   if (val === undefined) return undefined;
   for (const item of val) {
-    if (typeof item !== "string" || item.length === 0) {
+    if (typeof item !== 'string' || item.length === 0) {
       throw new JobValidationError(
         path,
-        `${key} entries must be non-empty strings, got: ${JSON.stringify(item)}`,
+        `${key} entries must be non-empty strings, got: ${JSON.stringify(item)}`
       );
     }
   }
@@ -162,68 +138,40 @@ function asStringList(
 // A positive number that may be fractional. The frontmatter parser only
 // coerces integers, so a value like `0.50` arrives as the string "0.50" — we
 // accept both a parsed number and a numeric string here. `> 0` required.
-function asPositiveNumber(
-  path: string,
-  key: string,
-  val: Scalar | undefined,
-): number | undefined {
+function asPositiveNumber(path: string, key: string, val: Scalar | undefined): number | undefined {
   if (val === undefined) return undefined;
   let n: number;
-  if (typeof val === "number") n = val;
-  else if (typeof val === "string" && /^\d*\.?\d+$/.test(val.trim())) {
+  if (typeof val === 'number') n = val;
+  else if (typeof val === 'string' && /^\d*\.?\d+$/.test(val.trim())) {
     n = parseFloat(val);
   } else {
-    throw new JobValidationError(
-      path,
-      `${key} must be a positive number, got: ${val}`,
-    );
+    throw new JobValidationError(path, `${key} must be a positive number, got: ${val}`);
   }
   if (!(n > 0) || !Number.isFinite(n)) {
-    throw new JobValidationError(
-      path,
-      `${key} must be a positive number, got: ${val}`,
-    );
+    throw new JobValidationError(path, `${key} must be a positive number, got: ${val}`);
   }
   return n;
 }
 
-function asConcurrency(
-  path: string,
-  val: Scalar | undefined,
-): Concurrency | undefined {
+function asConcurrency(path: string, val: Scalar | undefined): Concurrency | undefined {
   if (val === undefined) return undefined;
-  if (val !== "skip" && val !== "queue") {
-    throw new JobValidationError(
-      path,
-      `concurrency must be "skip" or "queue", got: ${val}`,
-    );
+  if (val !== 'skip' && val !== 'queue') {
+    throw new JobValidationError(path, `concurrency must be "skip" or "queue", got: ${val}`);
   }
   return val;
 }
 
-function asBool(
-  path: string,
-  key: string,
-  val: Scalar | undefined,
-  fallback: boolean,
-): boolean {
+function asBool(path: string, key: string, val: Scalar | undefined, fallback: boolean): boolean {
   if (val === undefined) return fallback;
-  if (typeof val !== "boolean") {
-    throw new JobValidationError(
-      path,
-      `${key} must be true or false, got: ${val}`,
-    );
+  if (typeof val !== 'boolean') {
+    throw new JobValidationError(path, `${key} must be true or false, got: ${val}`);
   }
   return val;
 }
 
 // Like asBool but stays undefined when the key is absent — keeps the field off
 // the meta entirely unless the author opts in.
-function asOptionalBool(
-  path: string,
-  key: string,
-  val: Scalar | undefined,
-): boolean | undefined {
+function asOptionalBool(path: string, key: string, val: Scalar | undefined): boolean | undefined {
   if (val === undefined) return undefined;
   return asBool(path, key, val, false);
 }
@@ -233,46 +181,43 @@ function asOptionalBool(
 // impossible (`foo.md` and `foo.sh` coexist as `foo-md` and `foo-sh`) and
 // keeps the launchd label readable. Always forward slashes.
 function slugOf(path: string): string {
-  return basename(path).replace(/\.(md|ts|sh)$/, "-$1");
+  return basename(path).replace(/\.(md|ts|sh)$/, '-$1');
 }
 
 export function slugFromPath(cronDir: string, absPath: string): string {
-  const rel = relative(cronDir, absPath).split("\\").join("/");
-  return rel.replace(/\.(md|ts|sh)$/, "-$1");
+  const rel = relative(cronDir, absPath).split('\\').join('/');
+  return rel.replace(/\.(md|ts|sh)$/, '-$1');
 }
 
 function asOnFailure(
   path: string,
-  nested: Record<string, Scalar> | undefined,
+  nested: Record<string, Scalar> | undefined
 ): OnFailure | undefined {
   if (!nested) return undefined;
   const out: OnFailure = {};
   const notify = nested.notify;
   if (notify !== undefined) {
-    if (typeof notify !== "string") {
+    if (typeof notify !== 'string') {
       throw new JobValidationError(
         path,
-        `on_failure.notify must be a string, got ${typeof notify}: ${notify}`,
+        `on_failure.notify must be a string, got ${typeof notify}: ${notify}`
       );
     }
     out.notify = notify;
   }
   const channel = nested.channel;
   if (channel !== undefined) {
-    if (typeof channel !== "string") {
+    if (typeof channel !== 'string') {
       throw new JobValidationError(
         path,
-        `on_failure.channel must be a string, got ${typeof channel}: ${channel}`,
+        `on_failure.channel must be a string, got ${typeof channel}: ${channel}`
       );
     }
     out.channel = channel;
   }
   for (const k of Object.keys(nested)) {
-    if (k !== "notify" && k !== "channel") {
-      throw new JobValidationError(
-        path,
-        `on_failure.${k}: unknown key (allowed: notify, channel)`,
-      );
+    if (k !== 'notify' && k !== 'channel') {
+      throw new JobValidationError(path, `on_failure.${k}: unknown key (allowed: notify, channel)`);
     }
   }
   return out;
@@ -285,14 +230,11 @@ function applyOneTime(
   isOneTime: boolean,
   runAtRaw: Scalar | undefined,
   graceRaw: Scalar | undefined,
-  executedAtRaw: Scalar | undefined,
+  executedAtRaw: Scalar | undefined
 ): void {
   if (!isOneTime) {
     if (runAtRaw !== undefined) {
-      throw new JobValidationError(
-        meta.path,
-        `run_at is only valid inside cron/one-time/`,
-      );
+      throw new JobValidationError(meta.path, `run_at is only valid inside cron/one-time/`);
     }
     return;
   }
@@ -300,13 +242,13 @@ function applyOneTime(
   if (meta.schedule !== undefined) {
     throw new JobValidationError(
       meta.path,
-      `one-time job must NOT set "schedule"; use "run_at" instead`,
+      `one-time job must NOT set "schedule"; use "run_at" instead`
     );
   }
   if (runAtRaw === undefined) {
     throw new JobValidationError(
       meta.path,
-      `one-time job missing required "run_at" (ISO timestamp or "+N{s,m,h,d}")`,
+      `one-time job missing required "run_at" (ISO timestamp or "+N{s,m,h,d}")`
     );
   }
   let mtimeMs: number;
@@ -322,19 +264,19 @@ function applyOneTime(
   }
   if (graceRaw === undefined) {
     meta.graceSeconds = DEFAULT_GRACE_SECONDS;
-  } else if (typeof graceRaw === "number" && Number.isInteger(graceRaw) && graceRaw >= 0) {
+  } else if (typeof graceRaw === 'number' && Number.isInteger(graceRaw) && graceRaw >= 0) {
     meta.graceSeconds = graceRaw;
   } else {
     throw new JobValidationError(
       meta.path,
-      `grace_seconds must be a non-negative integer, got: ${graceRaw}`,
+      `grace_seconds must be a non-negative integer, got: ${graceRaw}`
     );
   }
   if (executedAtRaw !== undefined) {
-    if (typeof executedAtRaw !== "string") {
+    if (typeof executedAtRaw !== 'string') {
       throw new JobValidationError(
         meta.path,
-        `executed_at must be a string, got ${typeof executedAtRaw}`,
+        `executed_at must be a string, got ${typeof executedAtRaw}`
       );
     }
     meta.executedAt = executedAtRaw;
@@ -342,7 +284,7 @@ function applyOneTime(
 }
 
 function fromMarkdown(path: string, slug: string, isOneTime: boolean): JobMeta {
-  const raw = readFileSync(path, "utf-8");
+  const raw = readFileSync(path, 'utf-8');
   let frontmatter: Record<string, Scalar>;
   let nested: Record<string, Record<string, Scalar>>;
   let lists: Record<string, string[]>;
@@ -352,54 +294,52 @@ function fromMarkdown(path: string, slug: string, isOneTime: boolean): JobMeta {
     nested = parsed.nested;
     lists = parsed.lists;
   } catch (e) {
-    if (e instanceof FrontmatterError)
-      throw new JobValidationError(path, e.message);
+    if (e instanceof FrontmatterError) throw new JobValidationError(path, e.message);
     throw e;
   }
   const meta: JobMeta = {
     slug,
     path,
-    kind: "md",
-    enabled: asBool(path, "enabled", frontmatter.enabled, true),
+    kind: 'md',
+    enabled: asBool(path, 'enabled', frontmatter.enabled, true),
     schedule: asScheduleInput(path, frontmatter.schedule),
-    timeout: asPositiveInt(path, "timeout", frontmatter.timeout, { min: 1 }),
-    model: asString(path, "model", frontmatter.model) ?? "haiku",
-    retries: asPositiveInt(path, "retries", frontmatter.retries, { min: 0 }),
+    timeout: asPositiveInt(path, 'timeout', frontmatter.timeout, { min: 1 }),
+    model: asString(path, 'model', frontmatter.model) ?? 'haiku',
+    retries: asPositiveInt(path, 'retries', frontmatter.retries, { min: 0 }),
     concurrency: asConcurrency(path, frontmatter.concurrency),
-    description: asString(path, "description", frontmatter.description),
-    missed_after: asString(path, "missed_after", frontmatter.missed_after),
+    description: asString(path, 'description', frontmatter.description),
+    missed_after: asString(path, 'missed_after', frontmatter.missed_after),
     on_failure: asOnFailure(path, nested.on_failure),
-    env: asStringList(path, "env", lists.env),
-    allowed_tools: asStringList(path, "allowed_tools", lists.allowed_tools),
-    max_cost: asPositiveNumber(path, "max_cost", frontmatter.max_cost),
-    read_only: asOptionalBool(path, "read_only", frontmatter.read_only),
-    runner: asString(path, "runner", frontmatter.runner),
-    entrypoint: asOptionalBool(path, "entrypoint", frontmatter.entrypoint),
+    env: asStringList(path, 'env', lists.env),
+    allowed_tools: asStringList(path, 'allowed_tools', lists.allowed_tools),
+    max_cost: asPositiveNumber(path, 'max_cost', frontmatter.max_cost),
+    read_only: asOptionalBool(path, 'read_only', frontmatter.read_only),
+    runner: asString(path, 'runner', frontmatter.runner),
+    entrypoint: asOptionalBool(path, 'entrypoint', frontmatter.entrypoint),
   };
   applyOneTime(
     meta,
     isOneTime,
     frontmatter.run_at,
     frontmatter.grace_seconds,
-    frontmatter.executed_at,
+    frontmatter.executed_at
   );
   return meta;
 }
 
 function fromTypescript(path: string, slug: string, isOneTime: boolean): JobMeta {
-  const source = readFileSync(path, "utf-8");
+  const source = readFileSync(path, 'utf-8');
   let cfg: TsJobConfigShape;
   try {
     cfg = parseTsJobConfig(source);
   } catch (e) {
-    if (e instanceof FrontmatterError)
-      throw new JobValidationError(path, e.message);
+    if (e instanceof FrontmatterError) throw new JobValidationError(path, e.message);
     throw e;
   }
   const meta: JobMeta = {
     slug,
     path,
-    kind: "ts",
+    kind: 'ts',
     enabled: cfg.enabled ?? true,
     schedule: cfg.schedule,
     timeout: cfg.timeout,
@@ -409,14 +349,14 @@ function fromTypescript(path: string, slug: string, isOneTime: boolean): JobMeta
     description: cfg.description,
     missed_after: cfg.missed_after,
     on_failure: asOnFailure(path, cfg.on_failure),
-    env: asStringList(path, "env", cfg.env),
+    env: asStringList(path, 'env', cfg.env),
   };
   applyOneTime(meta, isOneTime, cfg.run_at, cfg.grace_seconds, cfg.executed_at);
   return meta;
 }
 
 function fromShell(path: string, slug: string, isOneTime: boolean): JobMeta {
-  const raw = readFileSync(path, "utf-8");
+  const raw = readFileSync(path, 'utf-8');
   let frontmatter: Record<string, Scalar>;
   let nested: Record<string, Record<string, Scalar>>;
   let lists: Record<string, string[]>;
@@ -426,54 +366,46 @@ function fromShell(path: string, slug: string, isOneTime: boolean): JobMeta {
     nested = parsed.nested;
     lists = parsed.lists;
   } catch (e) {
-    if (e instanceof FrontmatterError)
-      throw new JobValidationError(path, e.message);
+    if (e instanceof FrontmatterError) throw new JobValidationError(path, e.message);
     throw e;
   }
-  if (
-    Object.keys(frontmatter).length === 0 &&
-    Object.keys(nested).length === 0
-  ) {
+  if (Object.keys(frontmatter).length === 0 && Object.keys(nested).length === 0) {
     throw new JobValidationError(
       path,
-      `shell job needs a "# ---" frontmatter block at the top (with at least "schedule:")`,
+      `shell job needs a "# ---" frontmatter block at the top (with at least "schedule:")`
     );
   }
   const meta: JobMeta = {
     slug,
     path,
-    kind: "sh",
-    enabled: asBool(path, "enabled", frontmatter.enabled, true),
+    kind: 'sh',
+    enabled: asBool(path, 'enabled', frontmatter.enabled, true),
     schedule: asScheduleInput(path, frontmatter.schedule),
-    timeout: asPositiveInt(path, "timeout", frontmatter.timeout, { min: 1 }),
-    retries: asPositiveInt(path, "retries", frontmatter.retries, { min: 0 }),
+    timeout: asPositiveInt(path, 'timeout', frontmatter.timeout, { min: 1 }),
+    retries: asPositiveInt(path, 'retries', frontmatter.retries, { min: 0 }),
     concurrency: asConcurrency(path, frontmatter.concurrency),
-    description: asString(path, "description", frontmatter.description),
-    missed_after: asString(path, "missed_after", frontmatter.missed_after),
+    description: asString(path, 'description', frontmatter.description),
+    missed_after: asString(path, 'missed_after', frontmatter.missed_after),
     on_failure: asOnFailure(path, nested.on_failure),
-    env: asStringList(path, "env", lists.env),
+    env: asStringList(path, 'env', lists.env),
   };
   applyOneTime(
     meta,
     isOneTime,
     frontmatter.run_at,
     frontmatter.grace_seconds,
-    frontmatter.executed_at,
+    frontmatter.executed_at
   );
   return meta;
 }
 
-export function loadJob(
-  absPath: string,
-  slug?: string,
-  cronDir?: string,
-): JobMeta {
+export function loadJob(absPath: string, slug?: string, cronDir?: string): JobMeta {
   const ext = extname(absPath);
   const s = slug ?? slugOf(absPath);
   const isOneTime = cronDir ? isOneTimePath(cronDir, absPath) : false;
-  if (ext === ".md") return fromMarkdown(absPath, s, isOneTime);
-  if (ext === ".ts") return fromTypescript(absPath, s, isOneTime);
-  if (ext === ".sh") return fromShell(absPath, s, isOneTime);
+  if (ext === '.md') return fromMarkdown(absPath, s, isOneTime);
+  if (ext === '.ts') return fromTypescript(absPath, s, isOneTime);
+  if (ext === '.sh') return fromShell(absPath, s, isOneTime);
   throw new JobValidationError(absPath, `unsupported extension ${ext}`);
 }
 
@@ -490,20 +422,15 @@ export function loadJob(
 // and re-fire them all as never-run on the next successful scan. ENOENT
 // (dir genuinely gone) still reads as empty in both modes, so deliberate
 // removal converges normally.
-export function walkJobFiles(
-  cronDir: string,
-  opts?: { strict?: boolean },
-): string[] {
+export function walkJobFiles(cronDir: string, opts?: { strict?: boolean }): string[] {
   const out: string[] = [];
   const visit = (dir: string): void => {
     let entries: string[];
     try {
       entries = readdirSync(dir);
     } catch (e) {
-      if (opts?.strict && (e as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw new Error(
-          `unreadable job dir ${dir}: ${(e as Error).message}`,
-        );
+      if (opts?.strict && (e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw new Error(`unreadable job dir ${dir}: ${(e as Error).message}`);
       }
       return;
     }
@@ -518,14 +445,13 @@ export function walkJobFiles(
       if (st.isDirectory()) {
         // Skip the sentinel folder cronfish writes to under cron/. Anything
         // else (including nested project folders) is recursed.
-        if (name === ".errors") continue;
+        if (name === '.errors') continue;
         visit(full);
         continue;
       }
       if (!st.isFile()) continue;
-      if (name === "README.md") continue;
-      if (name.endsWith(".md") || name.endsWith(".ts") || name.endsWith(".sh"))
-        out.push(full);
+      if (name === 'README.md') continue;
+      if (name.endsWith('.md') || name.endsWith('.ts') || name.endsWith('.sh')) out.push(full);
     }
   };
   visit(cronDir);

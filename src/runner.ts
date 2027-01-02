@@ -22,8 +22,8 @@ import {
   readFileSync,
   writeFileSync,
   writeSync,
-} from "node:fs";
-import { extname, join, resolve } from "node:path";
+} from 'node:fs';
+import { extname, join, resolve } from 'node:path';
 import {
   RUNNER_POOL,
   tryOpenStore as tryOpenStoreImpl,
@@ -32,9 +32,9 @@ import {
   type InvocationResultRow,
   type InvocationStatus,
   type InvocationTrigger,
-} from "./store/index.ts";
-import { loadJob, slugFromPath, type JobMeta } from "./jobs.ts";
-import { resolveModel, claudeEnvFor, mergeChildEnv } from "./models.ts";
+} from './store/index.ts';
+import { loadJob, slugFromPath, type JobMeta } from './jobs.ts';
+import { resolveModel, claudeEnvFor, mergeChildEnv } from './models.ts';
 import {
   DEFAULT_GRACE_SECONDS,
   archiveOneTime,
@@ -45,23 +45,19 @@ import {
   writeAndFsync,
   writeSentinel,
   type FlockHandle,
-} from "./oneTime.ts";
-import { loadBundlePrefix, loadClaudeConfig } from "./config.ts";
-import { platform } from "./platform/index.ts";
-import { setFrontmatterKey, setShellFrontmatterKey } from "./frontmatter.ts";
-import { parseLastResult } from "./result.ts";
+} from './oneTime.ts';
+import { loadBundlePrefix, loadClaudeConfig } from './config.ts';
+import { platform } from './platform/index.ts';
+import { setFrontmatterKey, setShellFrontmatterKey } from './frontmatter.ts';
+import { parseLastResult } from './result.ts';
 import {
   groupRecordPath,
   isGroupAlive,
   processStartTime,
   removeGroupRecord,
   writeGroupRecord,
-} from "./run-group.ts";
-import {
-  alertStatusFor,
-  dispatchAlert,
-  type DispatchOutcome,
-} from "./alerts/dispatch.ts";
+} from './run-group.ts';
+import { alertStatusFor, dispatchAlert, type DispatchOutcome } from './alerts/dispatch.ts';
 
 export const DEFAULT_TIMEOUT_S = 300;
 
@@ -96,34 +92,30 @@ const KILL_GRACE_MS = 5_000;
 export const SIGNAL_LEDGER_WAIT_MS = 3_000;
 
 const CLAUDE_BIN =
-  process.env.CLAUDE_BIN ??
-  join(process.env.HOME ?? "", ".local", "bin", "claude");
+  process.env.CLAUDE_BIN ?? join(process.env.HOME ?? '', '.local', 'bin', 'claude');
 
 function consumerRoot(): string {
   return process.env.CRONFISH_CONSUMER_ROOT || process.cwd();
 }
 
 function logsJobDir(slug: string): string {
-  const dir = join(consumerRoot(), ".cronfish", "logs", slug);
+  const dir = join(consumerRoot(), '.cronfish', 'logs', slug);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
 function locksJobDir(slug: string): string {
-  const dir = join(consumerRoot(), ".cronfish", "locks", slug);
+  const dir = join(consumerRoot(), '.cronfish', 'locks', slug);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-function logPathFor(
-  slug: string,
-  invocationId: number | "preinit" | `preinit-${string}`,
-): string {
+function logPathFor(slug: string, invocationId: number | 'preinit' | `preinit-${string}`): string {
   return join(logsJobDir(slug), `${invocationId}.log`);
 }
 
 function appendLog(fd: number, msg: string): void {
-  writeSync(fd, msg.endsWith("\n") ? msg : msg + "\n");
+  writeSync(fd, msg.endsWith('\n') ? msg : msg + '\n');
 }
 
 function warn(msg: string): void {
@@ -155,8 +147,8 @@ function warn(msg: string): void {
 // alive the lock record also names its group ("child <pgid>"), and the lock
 // counts as held while that group is alive, even with the flock free.
 
-const FLOCK_MARK = "flock";
-const CHILD_MARK = "child";
+const FLOCK_MARK = 'flock';
+const CHILD_MARK = 'child';
 
 function lockRecord(childPgid: number | null): string {
   const base = `${process.pid}\n${FLOCK_MARK}\n`;
@@ -164,7 +156,7 @@ function lockRecord(childPgid: number | null): string {
 }
 
 function lockPath(slug: string): string {
-  return join(locksJobDir(slug), "runner.pid");
+  return join(locksJobDir(slug), 'runner.pid');
 }
 
 // The concurrency lock this process holds, or null. Set in the same
@@ -247,13 +239,13 @@ function pidFileHolder(content: string): number | null {
 // rather than reading as "held": a skip-mode job would otherwise skip forever
 // with only a misleading "already running" line.
 export function tryAcquireJobLock(path: string): FlockHandle | null {
-  writeFileSync(path, "", { flag: "a" });
-  closeSync(openSync(path, "r+"));
+  writeFileSync(path, '', { flag: 'a' });
+  closeSync(openSync(path, 'r+'));
   const h = tryFlockExclusive(path);
   if (!h) return null;
-  let content = "";
+  let content = '';
   try {
-    content = readFileSync(path, "utf-8");
+    content = readFileSync(path, 'utf-8');
   } catch {}
   if (pidFileHolder(content) !== null || childGroupHolder(content) !== null) {
     releaseFlock(h);
@@ -283,11 +275,11 @@ function releaseLock(): void {
 
 async function waitForLock(
   slug: string,
-  mode: "skip" | "queue",
-  timeoutS: number,
+  mode: 'skip' | 'queue',
+  timeoutS: number
 ): Promise<boolean> {
   if (tryAcquireLock(slug)) return true;
-  if (mode === "skip") return false;
+  if (mode === 'skip') return false;
   const deadline = Date.now() + timeoutS * 1000;
   while (Date.now() < deadline) {
     await Bun.sleep(LOCK_POLL_MS);
@@ -301,7 +293,7 @@ async function waitForLock(
 interface SpawnSpec {
   cmd: string[];
   cwd: string;
-  stdin?: "ignore" | "pipe";
+  stdin?: 'ignore' | 'pipe';
   stdinPayload?: string;
   env?: Record<string, string>;
 }
@@ -315,14 +307,14 @@ export async function runSpawn(
   spec: SpawnSpec,
   fd: number,
   timeoutS: number,
-  opts: { killGraceMs?: number } = {},
+  opts: { killGraceMs?: number } = {}
 ): Promise<SpawnResult> {
   const killGraceMs = opts.killGraceMs ?? KILL_GRACE_MS;
   const proc = Bun.spawn(spec.cmd, {
     cwd: spec.cwd,
     stdout: fd,
     stderr: fd,
-    stdin: spec.stdin ?? "ignore",
+    stdin: spec.stdin ?? 'ignore',
     // A spec env is the child's whole env (claude children get theirs from
     // mergeChildEnv, which already holds the host env minus hidden keys).
     env: spec.env,
@@ -331,7 +323,7 @@ export async function runSpawn(
   liveChildPgid = proc.pid;
   recordChildGroup(proc.pid);
   recordRunGroup(proc.pid);
-  if (spec.stdin === "pipe" && spec.stdinPayload && proc.stdin) {
+  if (spec.stdin === 'pipe' && spec.stdinPayload && proc.stdin) {
     const writer = proc.stdin as unknown as {
       write: (s: string) => void;
       end: () => void;
@@ -346,12 +338,9 @@ export async function runSpawn(
   const timer = setTimeout(() => {
     timedOut = true;
     termAt = Date.now();
-    appendLog(
-      fd,
-      `\n[runner] timeout after ${timeoutS}s — killing process group`,
-    );
-    killTree(proc.pid, "SIGTERM");
-    killTimer = setTimeout(() => killTree(proc.pid, "SIGKILL"), killGraceMs);
+    appendLog(fd, `\n[runner] timeout after ${timeoutS}s — killing process group`);
+    killTree(proc.pid, 'SIGTERM');
+    killTimer = setTimeout(() => killTree(proc.pid, 'SIGKILL'), killGraceMs);
   }, timeoutS * 1000);
 
   const code = await proc.exited;
@@ -364,7 +353,7 @@ export async function runSpawn(
       await Bun.sleep(50);
     }
     clearTimeout(killTimer);
-    if (isGroupAlive(proc.pid)) killTree(proc.pid, "SIGKILL");
+    if (isGroupAlive(proc.pid)) killTree(proc.pid, 'SIGKILL');
   }
   liveChildPgid = null;
   recordChildGroup(null);
@@ -399,7 +388,7 @@ export function makeStopHandler(h: {
   return (sig) => {
     if (h.isStopping()) return;
     h.markStopping();
-    const code = sig === "SIGTERM" ? 143 : 130;
+    const code = sig === 'SIGTERM' ? 143 : 130;
     let waitTimer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<void>((r) => {
       waitTimer = setTimeout(r, h.waitMs);
@@ -434,15 +423,15 @@ interface RunnerSpec {
 }
 
 function loadRunners(): Record<string, RunnerSpec> {
-  const cfgPath = join(consumerRoot(), ".cronfish.json");
+  const cfgPath = join(consumerRoot(), '.cronfish.json');
   if (!existsSync(cfgPath)) return {};
   try {
-    const raw = JSON.parse(readFileSync(cfgPath, "utf-8")) as {
+    const raw = JSON.parse(readFileSync(cfgPath, 'utf-8')) as {
       runners?: Record<string, { path?: string }>;
     };
     const out: Record<string, RunnerSpec> = {};
     for (const [name, spec] of Object.entries(raw.runners ?? {})) {
-      if (!spec?.path || typeof spec.path !== "string") continue;
+      if (!spec?.path || typeof spec.path !== 'string') continue;
       out[name] = { path: spec.path };
     }
     return out;
@@ -456,25 +445,18 @@ async function execMarkdownCustomRunner(
   job: JobMeta,
   spec: RunnerSpec,
   fd: number,
-  timeoutS: number,
+  timeoutS: number
 ): Promise<SpawnResult> {
   const runnerPath = resolve(consumerRoot(), spec.path);
-  appendLog(
-    fd,
-    `[runner] kind=md runner=${job.runner} path=${runnerPath} timeout=${timeoutS}s`,
-  );
+  appendLog(fd, `[runner] kind=md runner=${job.runner} path=${runnerPath} timeout=${timeoutS}s`);
   if (!existsSync(runnerPath)) {
     appendLog(
       fd,
-      `[runner] ERROR: runner script not found at ${runnerPath} — check .cronfish.json runners.${job.runner}.path`,
+      `[runner] ERROR: runner script not found at ${runnerPath} — check .cronfish.json runners.${job.runner}.path`
     );
     return { code: 1, timedOut: false };
   }
-  return runSpawn(
-    { cmd: ["bun", runnerPath, job.path], cwd: consumerRoot() },
-    fd,
-    timeoutS,
-  );
+  return runSpawn({ cmd: ['bun', runnerPath, job.path], cwd: consumerRoot() }, fd, timeoutS);
 }
 
 // Build the `claude` CLI argv for a .md job. Pure (no I/O) so it's unit
@@ -484,38 +466,38 @@ async function execMarkdownCustomRunner(
 // auto-deny in headless `-p` mode.
 // Mutating built-in tools denied by `read_only:`. Reading/searching and MCP
 // tools stay available; MCP sends must be fenced via `allowed_tools`.
-const READ_ONLY_DENY = ["Write", "Edit", "NotebookEdit", "Bash"];
+const READ_ONLY_DENY = ['Write', 'Edit', 'NotebookEdit', 'Bash'];
 
 export function buildClaudeArgs(
   claudeBin: string,
-  job: Pick<JobMeta, "allowed_tools" | "max_cost" | "read_only">,
+  job: Pick<JobMeta, 'allowed_tools' | 'max_cost' | 'read_only'>,
   modelId: string,
   prompt: string,
-  appendSystemPrompt?: string,
+  appendSystemPrompt?: string
 ): string[] {
   const cmd = [claudeBin];
   if (job.allowed_tools) {
-    cmd.push("--permission-mode", "default");
-    cmd.push("--allowedTools", ...job.allowed_tools);
+    cmd.push('--permission-mode', 'default');
+    cmd.push('--allowedTools', ...job.allowed_tools);
   } else {
-    cmd.push("--dangerously-skip-permissions");
+    cmd.push('--dangerously-skip-permissions');
   }
   if (job.read_only) {
     // Hard-remove the mutating built-ins. `--disallowedTools` wins over both
     // skip-permissions and an `--allowedTools` overlap, so this holds under
     // either posture.
-    cmd.push("--disallowedTools", ...READ_ONLY_DENY);
+    cmd.push('--disallowedTools', ...READ_ONLY_DENY);
   }
   if (job.max_cost !== undefined) {
     // CLI stops making API calls once the budget is hit (works with -p/--print).
-    cmd.push("--max-budget-usd", String(job.max_cost));
+    cmd.push('--max-budget-usd', String(job.max_cost));
   }
   if (appendSystemPrompt) {
     // Consumer-supplied system-prompt prelude (see .cronfish.json claude.
     // entrypoint_command). Injected before -p so it prepends the job body.
-    cmd.push("--append-system-prompt", appendSystemPrompt);
+    cmd.push('--append-system-prompt', appendSystemPrompt);
   }
-  cmd.push("--model", modelId, "-p", prompt);
+  cmd.push('--model', modelId, '-p', prompt);
   return cmd;
 }
 
@@ -526,24 +508,21 @@ export function buildClaudeArgs(
 // exit, a timeout, or empty output logs a line and yields undefined, so a
 // broken entrypoint degrades the run to "no prelude" rather than failing it.
 const ENTRYPOINT_TIMEOUT_MS = 30_000;
-export function resolveEntrypoint(
-  job: JobMeta,
-  fd: number,
-): string | undefined {
+export function resolveEntrypoint(job: JobMeta, fd: number): string | undefined {
   if (job.entrypoint === false) return undefined;
   const cfg = loadClaudeConfig(consumerRoot());
   if (!cfg?.entrypoint_command) return undefined;
   try {
-    const proc = Bun.spawnSync(["/bin/sh", "-c", cfg.entrypoint_command], {
+    const proc = Bun.spawnSync(['/bin/sh', '-c', cfg.entrypoint_command], {
       cwd: consumerRoot(),
-      stdout: "pipe",
-      stderr: "pipe",
+      stdout: 'pipe',
+      stderr: 'pipe',
       timeout: ENTRYPOINT_TIMEOUT_MS,
     });
     if (proc.exitCode !== 0) {
       appendLog(
         fd,
-        `[runner] claude.entrypoint_command exited ${proc.exitCode} — running without --append-system-prompt`,
+        `[runner] claude.entrypoint_command exited ${proc.exitCode} — running without --append-system-prompt`
       );
       return undefined;
     }
@@ -551,23 +530,19 @@ export function resolveEntrypoint(
     if (!out) return undefined;
     appendLog(
       fd,
-      `[runner] entrypoint: --append-system-prompt (${out.length} chars from claude.entrypoint_command)`,
+      `[runner] entrypoint: --append-system-prompt (${out.length} chars from claude.entrypoint_command)`
     );
     return out;
   } catch (e) {
     appendLog(
       fd,
-      `[runner] claude.entrypoint_command failed: ${e instanceof Error ? e.message : String(e)} — running without --append-system-prompt`,
+      `[runner] claude.entrypoint_command failed: ${e instanceof Error ? e.message : String(e)} — running without --append-system-prompt`
     );
     return undefined;
   }
 }
 
-async function execMarkdown(
-  job: JobMeta,
-  fd: number,
-  timeoutS: number,
-): Promise<SpawnResult> {
+async function execMarkdown(job: JobMeta, fd: number, timeoutS: number): Promise<SpawnResult> {
   if (job.runner) {
     const runners = loadRunners();
     const spec = runners[job.runner];
@@ -576,47 +551,35 @@ async function execMarkdown(
     // is shaped for a specific runner; sending an ai-sdk-shaped prompt
     // (with tool-call protocol the CLI doesn't speak) through claude CLI
     // can corrupt vault files. Better to alert than to silently misroute.
-    const known = Object.keys(runners).join(", ") || "(none)";
+    const known = Object.keys(runners).join(', ') || '(none)';
     appendLog(
       fd,
-      `[runner] ERROR: runner "${job.runner}" not in .cronfish.json#runners — known: ${known}. Refusing to fall back to claude CLI.`,
+      `[runner] ERROR: runner "${job.runner}" not in .cronfish.json#runners — known: ${known}. Refusing to fall back to claude CLI.`
     );
     return { code: 2, timedOut: false };
   }
   const raw = await Bun.file(job.path).text();
-  const { parseFrontmatter } = await import("./frontmatter.ts");
+  const { parseFrontmatter } = await import('./frontmatter.ts');
   const { body } = parseFrontmatter(raw);
   const model = resolveModel(job.model);
-  const prompt = body.trim() + "\n\n" + MD_RESULT_FOOTER;
-  appendLog(
-    fd,
-    `[runner] kind=md model=${model.provider}:${model.id} timeout=${timeoutS}s`,
-  );
+  const prompt = body.trim() + '\n\n' + MD_RESULT_FOOTER;
+  appendLog(fd, `[runner] kind=md model=${model.provider}:${model.id} timeout=${timeoutS}s`);
   if (job.allowed_tools) {
-    appendLog(
-      fd,
-      `[runner] permission fence: allowedTools=[${job.allowed_tools.join(", ")}]`,
-    );
+    appendLog(fd, `[runner] permission fence: allowedTools=[${job.allowed_tools.join(', ')}]`);
   }
   if (job.max_cost !== undefined) {
     appendLog(fd, `[runner] budget cap: max_cost=$${job.max_cost}`);
   }
   if (job.read_only) {
-    appendLog(fd, `[runner] read-only: deny [${READ_ONLY_DENY.join(", ")}]`);
+    appendLog(fd, `[runner] read-only: deny [${READ_ONLY_DENY.join(', ')}]`);
   }
   const appendSystemPrompt = resolveEntrypoint(job, fd);
-  const cmd = buildClaudeArgs(
-    CLAUDE_BIN,
-    job,
-    model.id,
-    prompt,
-    appendSystemPrompt,
-  );
+  const cmd = buildClaudeArgs(CLAUDE_BIN, job, model.id, prompt, appendSystemPrompt);
   const spawnEnv = await claudeEnvFor(model, { label: `cronfish:${job.slug}` });
   if (spawnEnv) {
     appendLog(
       fd,
-      `[runner] ${model.provider} base_url=${spawnEnv.env.ANTHROPIC_BASE_URL} model=${model.id}`,
+      `[runner] ${model.provider} base_url=${spawnEnv.env.ANTHROPIC_BASE_URL} model=${model.id}`
     );
     if (spawnEnv.trace) appendLog(fd, `[runner] route: ${spawnEnv.trace}`);
   }
@@ -627,51 +590,28 @@ async function execMarkdown(
       env: spawnEnv ? mergeChildEnv(process.env, spawnEnv) : undefined,
     },
     fd,
-    timeoutS,
+    timeoutS
   );
 }
 
-async function execTypescript(
-  job: JobMeta,
-  fd: number,
-  timeoutS: number,
-): Promise<SpawnResult> {
-  const shim = resolve(import.meta.dir, "ts-shim.ts");
+async function execTypescript(job: JobMeta, fd: number, timeoutS: number): Promise<SpawnResult> {
+  const shim = resolve(import.meta.dir, 'ts-shim.ts');
   appendLog(fd, `[runner] kind=ts file=${job.path} timeout=${timeoutS}s`);
-  return runSpawn(
-    { cmd: ["bun", shim, job.path], cwd: consumerRoot() },
-    fd,
-    timeoutS,
-  );
+  return runSpawn({ cmd: ['bun', shim, job.path], cwd: consumerRoot() }, fd, timeoutS);
 }
 
-async function execShell(
-  job: JobMeta,
-  fd: number,
-  timeoutS: number,
-): Promise<SpawnResult> {
+async function execShell(job: JobMeta, fd: number, timeoutS: number): Promise<SpawnResult> {
   appendLog(fd, `[runner] kind=sh file=${job.path} timeout=${timeoutS}s`);
-  return runSpawn(
-    { cmd: ["/bin/bash", job.path], cwd: consumerRoot() },
-    fd,
-    timeoutS,
-  );
+  return runSpawn({ cmd: ['/bin/bash', job.path], cwd: consumerRoot() }, fd, timeoutS);
 }
 
-async function execOnce(
-  job: JobMeta,
-  fd: number,
-  timeoutS: number,
-): Promise<SpawnResult> {
+async function execOnce(job: JobMeta, fd: number, timeoutS: number): Promise<SpawnResult> {
   try {
-    if (job.kind === "md") return await execMarkdown(job, fd, timeoutS);
-    if (job.kind === "sh") return await execShell(job, fd, timeoutS);
+    if (job.kind === 'md') return await execMarkdown(job, fd, timeoutS);
+    if (job.kind === 'sh') return await execShell(job, fd, timeoutS);
     return await execTypescript(job, fd, timeoutS);
   } catch (e) {
-    appendLog(
-      fd,
-      `[runner] ERROR: ${(e as Error).stack ?? (e as Error).message}`,
-    );
+    appendLog(fd, `[runner] ERROR: ${(e as Error).stack ?? (e as Error).message}`);
     return { code: 1, timedOut: false };
   }
 }
@@ -689,7 +629,7 @@ async function tryStartInvocation(
   store: CronStore | null,
   job: JobMeta,
   trigger: InvocationTrigger,
-  logPath: string,
+  logPath: string
 ): Promise<number | null> {
   if (!store) return null;
   try {
@@ -725,7 +665,7 @@ async function trySetJobLastRun(
   store: CronStore | null,
   jobSlug: string,
   startedAtIso: string,
-  status: InvocationStatus,
+  status: InvocationStatus
 ): Promise<void> {
   if (!store) return;
   try {
@@ -743,17 +683,11 @@ async function tryFinishInvocation(
   status: InvocationStatus,
   exitCode: number | null,
   result?: InvocationResultRow,
-  attempt?: number,
+  attempt?: number
 ): Promise<void> {
   if (!store || invocationId === null) return;
   try {
-    await store.finishInvocation(
-      invocationId,
-      status,
-      exitCode,
-      result,
-      attempt,
-    );
+    await store.finishInvocation(invocationId, status, exitCode, result, attempt);
   } catch (e) {
     warn(`finishInvocation failed: ${(e as Error).message}`);
   }
@@ -763,7 +697,7 @@ async function trySetAlert(
   store: CronStore | null,
   invocationId: number | null,
   status: AlertLedgerStatus,
-  error: string | null,
+  error: string | null
 ): Promise<void> {
   if (!store || invocationId === null) return;
   try {
@@ -776,7 +710,7 @@ async function trySetAlert(
 async function tryPrevStatus(
   store: CronStore | null,
   jobSlug: string,
-  invocationId: number,
+  invocationId: number
 ): Promise<InvocationStatus | null> {
   if (!store) return null;
   try {
@@ -793,21 +727,17 @@ function outcomeToLedger(o: DispatchOutcome): {
   status: AlertLedgerStatus;
   error: string | null;
 } {
-  if (o.kind === "sent") return { status: "sent", error: null };
-  if (o.kind === "error") return { status: "error", error: o.error };
-  return { status: "skipped", error: null };
+  if (o.kind === 'sent') return { status: 'sent', error: null };
+  if (o.kind === 'error') return { status: 'error', error: o.error };
+  return { status: 'skipped', error: null };
 }
 
-const FAILURE_STATUSES = new Set<InvocationStatus>([
-  "fail",
-  "timeout",
-  "crashed",
-]);
+const FAILURE_STATUSES = new Set<InvocationStatus>(['fail', 'timeout', 'crashed']);
 
 async function tryParseResult(
   logPath: string,
   exitCode: number,
-  fromOffset = 0,
+  fromOffset = 0
 ): Promise<InvocationResultRow> {
   try {
     const { result, truncated } = await parseLastResult(logPath, fromOffset);
@@ -832,12 +762,12 @@ async function tryParseResult(
 export function resolveStatus(
   crashed: boolean,
   run: SpawnResult,
-  result: InvocationResultRow,
+  result: InvocationResultRow
 ): InvocationStatus {
-  if (crashed) return "crashed";
-  if (run.timedOut) return "timeout";
-  if (run.code !== 0) return "fail";
-  return result.ok === false ? "fail" : "ok";
+  if (crashed) return 'crashed';
+  if (run.timedOut) return 'timeout';
+  if (run.code !== 0) return 'fail';
+  return result.ok === false ? 'fail' : 'ok';
 }
 
 // --- One-shot completion ---
@@ -851,12 +781,12 @@ export function resolveStatus(
 
 function stampExecutedAt(job: JobMeta, iso: string): void {
   if (!existsSync(job.path)) return;
-  const raw = readFileSync(job.path, "utf-8");
+  const raw = readFileSync(job.path, 'utf-8');
   let next: string;
-  if (job.kind === "md") {
-    next = setFrontmatterKey(raw, "executed_at", iso);
-  } else if (job.kind === "sh") {
-    next = setShellFrontmatterKey(raw, "executed_at", iso);
+  if (job.kind === 'md') {
+    next = setFrontmatterKey(raw, 'executed_at', iso);
+  } else if (job.kind === 'sh') {
+    next = setShellFrontmatterKey(raw, 'executed_at', iso);
   } else {
     next = setTsExecutedAt(raw, iso);
   }
@@ -878,9 +808,7 @@ function selfRemoveOneTimePlist(job: JobMeta): void {
     const existed = platform().removeOneTimeSelf(prefix, job.slug);
     console.log(`[runner] one-time: removed own plist (existed=${existed})`);
   } catch (e) {
-    console.error(
-      `[runner] one-time: self-remove plist failed: ${(e as Error).message}`,
-    );
+    console.error(`[runner] one-time: self-remove plist failed: ${(e as Error).message}`);
   }
 }
 
@@ -890,15 +818,12 @@ function completeOneTime(job: JobMeta, fd: number): void {
   try {
     stampExecutedAt(job, iso);
   } catch (e) {
-    appendLog(
-      fd,
-      `[runner] one-time: stampExecutedAt failed: ${(e as Error).message}`,
-    );
+    appendLog(fd, `[runner] one-time: stampExecutedAt failed: ${(e as Error).message}`);
     try {
       writeSentinel(
-        join(consumerRoot(), "cron"),
+        join(consumerRoot(), 'cron'),
         job.slug,
-        `stampExecutedAt failed: ${(e as Error).message}`,
+        `stampExecutedAt failed: ${(e as Error).message}`
       );
     } catch {}
     return;
@@ -910,9 +835,9 @@ function completeOneTime(job: JobMeta, fd: number): void {
     appendLog(fd, `[runner] one-time: archive failed: ${(e as Error).message}`);
     try {
       writeSentinel(
-        join(consumerRoot(), "cron"),
+        join(consumerRoot(), 'cron'),
         job.slug,
-        `archive failed: ${(e as Error).message}`,
+        `archive failed: ${(e as Error).message}`
       );
     } catch {}
   }
@@ -923,7 +848,7 @@ function completeOneTime(job: JobMeta, fd: number): void {
 async function main(): Promise<void> {
   const jobPath = process.argv[2];
   if (!jobPath) {
-    console.error("usage: runner.ts <abs-path-to-job-file>");
+    console.error('usage: runner.ts <abs-path-to-job-file>');
     process.exit(2);
   }
   const abs = resolve(jobPath);
@@ -932,19 +857,18 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const ext = extname(abs);
-  if (ext !== ".md" && ext !== ".ts" && ext !== ".sh") {
+  if (ext !== '.md' && ext !== '.ts' && ext !== '.sh') {
     console.error(`runner: unsupported extension ${ext}`);
     process.exit(2);
   }
 
-  const cronDir = join(consumerRoot(), "cron");
+  const cronDir = join(consumerRoot(), 'cron');
   const slug = existsSync(cronDir) ? slugFromPath(cronDir, abs) : undefined;
   const job = loadJob(abs, slug, cronDir);
   const timeoutS = job.timeout ?? DEFAULT_TIMEOUT_S;
   const retries = job.retries ?? 0;
   const trigger: InvocationTrigger =
-    (process.env.CRONFISH_TRIGGER as InvocationTrigger | undefined) ??
-    "schedule";
+    (process.env.CRONFISH_TRIGGER as InvocationTrigger | undefined) ?? 'schedule';
 
   // One-time re-fire guard: flock the source file + re-check executed_at.
   // Both checks must happen before any work, so launchd retries / system
@@ -966,25 +890,21 @@ async function main(): Promise<void> {
     releasing = true;
     releaseLock();
     if (oneTimeLock) releaseFlock(oneTimeLock);
-    process.exit(sig === "SIGTERM" ? 143 : 130);
+    process.exit(sig === 'SIGTERM' ? 143 : 130);
   };
-  process.on("SIGTERM", earlyCleanup);
-  process.on("SIGINT", earlyCleanup);
+  process.on('SIGTERM', earlyCleanup);
+  process.on('SIGINT', earlyCleanup);
 
   if (job.oneTime) {
     if (job.executedAt) {
-      console.log(
-        `[runner] one-time: ${job.slug} already executed at ${job.executedAt} — exit`,
-      );
+      console.log(`[runner] one-time: ${job.slug} already executed at ${job.executedAt} — exit`);
       process.exit(0);
     }
     // An unopenable job file must fail loudly, not read as "held elsewhere".
-    closeSync(openSync(abs, "r+"));
+    closeSync(openSync(abs, 'r+'));
     oneTimeLock = tryFlockExclusive(abs);
     if (!oneTimeLock) {
-      console.log(
-        `[runner] one-time: ${job.slug} lock held by another process — exit`,
-      );
+      console.log(`[runner] one-time: ${job.slug} lock held by another process — exit`);
       process.exit(0);
     }
     // Re-parse under lock — the file could have been stamped between
@@ -993,7 +913,7 @@ async function main(): Promise<void> {
       const fresh = loadJob(abs, slug, cronDir);
       if (fresh.executedAt) {
         console.log(
-          `[runner] one-time: ${job.slug} stamped under-lock at ${fresh.executedAt} — exit`,
+          `[runner] one-time: ${job.slug} stamped under-lock at ${fresh.executedAt} — exit`
         );
         releaseFlock(oneTimeLock);
         process.exit(0);
@@ -1011,16 +931,16 @@ async function main(): Promise<void> {
     if (job.runAtMs !== undefined) {
       const grace = job.graceSeconds ?? DEFAULT_GRACE_SECONDS;
       const status = resolveOneTime(job.runAtMs, grace, Date.now(), undefined);
-      if (status.kind === "past-grace") {
+      if (status.kind === 'past-grace') {
         console.error(
-          `[runner] one-time: ${job.slug} fired past grace — refusing. ${status.reason}`,
+          `[runner] one-time: ${job.slug} fired past grace — refusing. ${status.reason}`
         );
         try {
           writeSentinel(
-            join(consumerRoot(), "cron"),
+            join(consumerRoot(), 'cron'),
             job.slug,
             `runtime past grace: ${status.reason}`,
-            "run",
+            'run'
           );
         } catch {}
         if (oneTimeLock) releaseFlock(oneTimeLock);
@@ -1034,9 +954,9 @@ async function main(): Promise<void> {
     const got = await waitForLock(job.slug, job.concurrency, timeoutS);
     if (!got) {
       const reason =
-        job.concurrency === "skip"
-          ? "already running — skipping"
-          : "timed out waiting for previous run";
+        job.concurrency === 'skip'
+          ? 'already running — skipping'
+          : 'timed out waiting for previous run';
       console.log(`[runner] concurrency=${job.concurrency}: ${reason}`);
       process.exit(0);
     }
@@ -1048,18 +968,10 @@ async function main(): Promise<void> {
   // path to record). The DB row references the file path; if DB write
   // failed, the file still lands at preinit-<ts>.log so the run is
   // never blocked.
-  const tsTag = new Date().toISOString().replace(/:/g, "-");
+  const tsTag = new Date().toISOString().replace(/:/g, '-');
   const provisionalPath = logPathFor(job.slug, `preinit-${tsTag}`);
-  const invocationId = await tryStartInvocation(
-    store,
-    job,
-    trigger,
-    provisionalPath,
-  );
-  const logFile =
-    invocationId !== null
-      ? logPathFor(job.slug, invocationId)
-      : provisionalPath;
+  const invocationId = await tryStartInvocation(store, job, trigger, provisionalPath);
+  const logFile = invocationId !== null ? logPathFor(job.slug, invocationId) : provisionalPath;
   if (invocationId !== null && logFile !== provisionalPath && store) {
     try {
       await store.setInvocationLogPath(invocationId, logFile);
@@ -1070,7 +982,7 @@ async function main(): Promise<void> {
 
   groupRecordFile = groupRecordPath(logFile);
   console.log(`[runner] logging to ${logFile}`);
-  const fd = openSync(logFile, "a");
+  const fd = openSync(logFile, 'a');
   appendLog(fd, `[runner] slug=${job.slug} start ${new Date().toISOString()}`);
   appendLog(fd, `[runner] cwd=${consumerRoot()}`);
   if (invocationId !== null) {
@@ -1082,8 +994,8 @@ async function main(): Promise<void> {
   // records the run as crashed only when no job group is alive; otherwise the
   // row stays `running` for the daemon's sweep. The off→on swap is synchronous (no await
   // between), so no signal can slip through with zero handlers installed.
-  process.off("SIGTERM", earlyCleanup);
-  process.off("SIGINT", earlyCleanup);
+  process.off('SIGTERM', earlyCleanup);
+  process.off('SIGINT', earlyCleanup);
   let leftRunning = false;
   const cleanup = makeStopHandler({
     // A job whose group is alive keeps its `running` row: the daemon's sweep
@@ -1093,7 +1005,7 @@ async function main(): Promise<void> {
         leftRunning = true;
         return;
       }
-      await tryFinishInvocation(store, invocationId, "crashed", code);
+      await tryFinishInvocation(store, invocationId, 'crashed', code);
     },
     waitMs: SIGNAL_LEDGER_WAIT_MS,
     exit: (code) => process.exit(code),
@@ -1106,18 +1018,16 @@ async function main(): Promise<void> {
         appendLog(
           fd,
           `\n[runner] ${sig}: job process group ${liveChildPgid} left running` +
-            (heldLock !== null
-              ? "; concurrency lock stays held until it exits"
-              : "") +
-            "; the daemon's sweep times it and records its result",
+            (heldLock !== null ? '; concurrency lock stays held until it exits' : '') +
+            "; the daemon's sweep times it and records its result"
         );
       }
       releaseLock();
       if (oneTimeLock) releaseFlock(oneTimeLock);
     },
   });
-  process.on("SIGTERM", cleanup);
-  process.on("SIGINT", cleanup);
+  process.on('SIGTERM', cleanup);
+  process.on('SIGINT', cleanup);
 
   const start = Date.now();
   let lastResult: SpawnResult = { code: 1, timedOut: false };
@@ -1130,10 +1040,7 @@ async function main(): Promise<void> {
     for (let attempt = 0; attempt <= retries; attempt++) {
       if (attempt > 0) {
         const delay = retryDelayS(attempt);
-        appendLog(
-          fd,
-          `\n[runner] retry ${attempt}/${retries} — waiting ${delay}s`,
-        );
+        appendLog(fd, `\n[runner] retry ${attempt}/${retries} — waiting ${delay}s`);
         await Bun.sleep(delay * 1000);
       }
       attemptsUsed = attempt + 1;
@@ -1144,25 +1051,18 @@ async function main(): Promise<void> {
     }
   } catch (e) {
     crashed = true;
-    appendLog(
-      fd,
-      `\n[runner] CRASH: ${(e as Error).stack ?? (e as Error).message}`,
-    );
+    appendLog(fd, `\n[runner] CRASH: ${(e as Error).stack ?? (e as Error).message}`);
   } finally {
     const dur = ((Date.now() - start) / 1000).toFixed(1);
     appendLog(fd, `\n[runner] exit=${lastResult.code} duration=${dur}s`);
     // The job's own verdict. Read before the log fd closes so a reported
     // failure can be written to the log tail the alert payload carries.
-    const resultRow = await tryParseResult(
-      logFile,
-      lastResult.code,
-      attemptStartOffset,
-    );
+    const resultRow = await tryParseResult(logFile, lastResult.code, attemptStartOffset);
     const status = resolveStatus(crashed, lastResult, resultRow);
-    if (status === "fail" && lastResult.code === 0) {
+    if (status === 'fail' && lastResult.code === 0) {
       appendLog(
         fd,
-        `[runner] job reported ok=false: ${JSON.stringify(resultRow.summary ?? "(no summary)")}; recording the run as failed`,
+        `[runner] job reported ok=false: ${JSON.stringify(resultRow.summary ?? '(no summary)')}; recording the run as failed`
       );
     }
     // One-time completion: write executed_at + archive BEFORE we close the
@@ -1179,14 +1079,9 @@ async function main(): Promise<void> {
       status,
       lastResult.code,
       resultRow,
-      attemptsUsed,
+      attemptsUsed
     );
-    await trySetJobLastRun(
-      store,
-      job.slug,
-      new Date(start).toISOString(),
-      status,
-    );
+    await trySetJobLastRun(store, job.slug, new Date(start).toISOString(), status);
     await maybeFireAlert({
       store,
       job,
@@ -1222,15 +1117,15 @@ interface AlertFireInput {
 
 async function maybeFireAlert(input: AlertFireInput): Promise<void> {
   // Manual runs never fire alerts (debugging path).
-  if (input.trigger !== "schedule") return;
+  if (input.trigger !== 'schedule') return;
   if (input.invocationId === null) return;
   const failureStatus = alertStatusFor(input.status);
   const isFailure = failureStatus !== null;
   const isRecovery =
-    input.status === "ok" &&
+    input.status === 'ok' &&
     FAILURE_STATUSES.has(
       (await tryPrevStatus(input.store, input.job.slug, input.invocationId)) ??
-        ("ok" as InvocationStatus),
+        ('ok' as InvocationStatus)
     );
   if (!isFailure && !isRecovery) return;
   try {
@@ -1238,34 +1133,24 @@ async function maybeFireAlert(input: AlertFireInput): Promise<void> {
       job: input.job,
       invocationId: input.invocationId,
       invocationStatus: input.status,
-      alertStatus: isFailure ? failureStatus : "recovered",
+      alertStatus: isFailure ? failureStatus : 'recovered',
       exitCode: input.exitCode,
       durationMs: input.durationMs,
       startedAt: input.startedAtIso,
       logPath: input.logPath,
       consumerRoot: consumerRoot(),
     });
-    if (isRecovery && outcome.kind === "sent") {
-      await trySetAlert(input.store, input.invocationId, "recovered", null);
+    if (isRecovery && outcome.kind === 'sent') {
+      await trySetAlert(input.store, input.invocationId, 'recovered', null);
     } else {
       const ledger = outcomeToLedger(outcome);
-      await trySetAlert(
-        input.store,
-        input.invocationId,
-        ledger.status,
-        ledger.error,
-      );
+      await trySetAlert(input.store, input.invocationId, ledger.status, ledger.error);
     }
   } catch (e) {
     // dispatchAlert is meant to be failure-safe; this catch is a last-resort
     // guard so a runner crash here never blocks the run.
     warn(`maybeFireAlert: ${(e as Error).message}`);
-    await trySetAlert(
-      input.store,
-      input.invocationId,
-      "error",
-      (e as Error).message,
-    );
+    await trySetAlert(input.store, input.invocationId, 'error', (e as Error).message);
   }
 }
 
@@ -1274,7 +1159,7 @@ async function maybeFireAlert(input: AlertFireInput): Promise<void> {
 // program entry, where import.meta.main is true.
 if (import.meta.main) {
   main().catch((e) => {
-    console.error("runner: fatal", e);
+    console.error('runner: fatal', e);
     process.exit(1);
   });
 }

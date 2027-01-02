@@ -7,29 +7,31 @@
 // Cold-start: jobs with zero successful runs are skipped — brand-new crons
 // don't ping until they've succeeded at least once.
 
-import { join } from "node:path";
+import { join } from 'node:path';
 import {
   buildRegistry,
   loadConsumerAlertsConfig,
   safeNotify,
   type AlertPayload,
-} from "./alerts/index.ts";
-import { chooseAdapterName } from "./alerts/dispatch.ts";
-import { openStore, type CronStore } from "./store/index.ts";
-import { discoverJobs } from "./jobs.ts";
-import {
-  intervalSecondsAt,
-  nextFireAfter,
-  parseMissedAfter,
-} from "./schedule.ts";
+} from './alerts/index.ts';
+import { chooseAdapterName } from './alerts/dispatch.ts';
+import { openStore, type CronStore } from './store/index.ts';
+import { discoverJobs } from './jobs.ts';
+import { intervalSecondsAt, nextFireAfter, parseMissedAfter } from './schedule.ts';
 
 const DEFAULT_GRACE_FLOOR_S = 600;
 
 export interface WatchdogDecision {
   slug: string;
-  outcome: "skipped-cold" | "skipped-manual" | "skipped-on-time" |
-           "skipped-already-fired" | "skipped-no-adapter" |
-           "skipped-down-window" | "fired" | "fire-failed";
+  outcome:
+    | 'skipped-cold'
+    | 'skipped-manual'
+    | 'skipped-on-time'
+    | 'skipped-already-fired'
+    | 'skipped-no-adapter'
+    | 'skipped-down-window'
+    | 'fired'
+    | 'fire-failed';
   expected_at?: string;
   grace_s?: number;
   error?: string;
@@ -48,11 +50,9 @@ export interface WatchdogInput {
   liveSince?: Date;
 }
 
-export async function runWatchdog(
-  input: WatchdogInput,
-): Promise<WatchdogDecision[]> {
+export async function runWatchdog(input: WatchdogInput): Promise<WatchdogDecision[]> {
   const now = input.now ?? new Date();
-  const cronDir = join(input.consumerRoot, "cron");
+  const cronDir = join(input.consumerRoot, 'cron');
   const { jobs } = discoverJobs(cronDir);
   const jobBySlug = new Map(jobs.map((j) => [j.slug, j]));
 
@@ -67,19 +67,19 @@ export async function runWatchdog(
     for (const row of rows) {
       const job = jobBySlug.get(row.slug);
       if (!job) continue;
-      if (row.schedule === "manual") {
-        decisions.push({ slug: row.slug, outcome: "skipped-manual" });
+      if (row.schedule === 'manual') {
+        decisions.push({ slug: row.slug, outcome: 'skipped-manual' });
         continue;
       }
       const lastOk = await store.getLastOkStartedAt(row.id);
       if (!lastOk) {
-        decisions.push({ slug: row.slug, outcome: "skipped-cold" });
+        decisions.push({ slug: row.slug, outcome: 'skipped-cold' });
         continue;
       }
       const lastOkDate = new Date(lastOk);
       const expected = nextFireAfter(job.schedule, lastOkDate);
       if (!expected) {
-        decisions.push({ slug: row.slug, outcome: "skipped-manual" });
+        decisions.push({ slug: row.slug, outcome: 'skipped-manual' });
         continue;
       }
       const intervalS = intervalSecondsAt(job.schedule, expected) ?? 60;
@@ -96,7 +96,7 @@ export async function runWatchdog(
       if (now < deadline) {
         decisions.push({
           slug: row.slug,
-          outcome: inDownWindow ? "skipped-down-window" : "skipped-on-time",
+          outcome: inDownWindow ? 'skipped-down-window' : 'skipped-on-time',
           expected_at: expected.toISOString(),
           grace_s: graceS,
         });
@@ -106,7 +106,7 @@ export async function runWatchdog(
       if (lastMissed && new Date(lastMissed) > lastOkDate) {
         decisions.push({
           slug: row.slug,
-          outcome: "skipped-already-fired",
+          outcome: 'skipped-already-fired',
           expected_at: expected.toISOString(),
           grace_s: graceS,
         });
@@ -116,7 +116,7 @@ export async function runWatchdog(
       if (!adapterName || !registry.has(adapterName)) {
         decisions.push({
           slug: row.slug,
-          outcome: "skipped-no-adapter",
+          outcome: 'skipped-no-adapter',
           expected_at: expected.toISOString(),
           grace_s: graceS,
         });
@@ -124,7 +124,7 @@ export async function runWatchdog(
       }
       const payload: AlertPayload = {
         slug: row.slug,
-        status: "missed",
+        status: 'missed',
         exit_code: null,
         duration_ms: null,
         started_at: expected.toISOString(),
@@ -132,21 +132,21 @@ export async function runWatchdog(
         ui_url: jobUiUrl(cfg, row.slug),
       };
       const outcome = await safeNotify(registry.get(adapterName), payload);
-      if (outcome.status === "sent") {
+      if (outcome.status === 'sent') {
         await store.recordMissedAlert(row.id, expected.toISOString());
         decisions.push({
           slug: row.slug,
-          outcome: "fired",
+          outcome: 'fired',
           expected_at: expected.toISOString(),
           grace_s: graceS,
         });
       } else {
         decisions.push({
           slug: row.slug,
-          outcome: "fire-failed",
+          outcome: 'fire-failed',
           expected_at: expected.toISOString(),
           grace_s: graceS,
-          error: outcome.error ?? "unknown",
+          error: outcome.error ?? 'unknown',
         });
       }
     }
@@ -160,13 +160,10 @@ export async function runWatchdog(
   return decisions;
 }
 
-function jobUiUrl(
-  cfg: ReturnType<typeof loadConsumerAlertsConfig>,
-  slug: string,
-): string | null {
+function jobUiUrl(cfg: ReturnType<typeof loadConsumerAlertsConfig>, slug: string): string | null {
   const base = cfg.ui?.public_url?.trim();
   if (!base) return null;
-  return `${base.replace(/\/$/, "")}/jobs/${encodeURIComponent(slug)}`;
+  return `${base.replace(/\/$/, '')}/jobs/${encodeURIComponent(slug)}`;
 }
 
 // Pure decision helper for unit tests — no DB / no IO.
@@ -181,17 +178,17 @@ export interface DecisionInput {
 }
 
 export function decideWatchdog(input: DecisionInput): {
-  outcome: WatchdogDecision["outcome"];
+  outcome: WatchdogDecision['outcome'];
   expected?: Date;
   grace_s?: number;
 } {
-  if (input.schedule === "manual" || input.schedule === undefined) {
-    return { outcome: "skipped-manual" };
+  if (input.schedule === 'manual' || input.schedule === undefined) {
+    return { outcome: 'skipped-manual' };
   }
-  if (!input.lastOk) return { outcome: "skipped-cold" };
+  if (!input.lastOk) return { outcome: 'skipped-cold' };
   const lastOkDate = new Date(input.lastOk);
   const expected = nextFireAfter(input.schedule, lastOkDate);
-  if (!expected) return { outcome: "skipped-manual" };
+  if (!expected) return { outcome: 'skipped-manual' };
   const intervalS = intervalSecondsAt(input.schedule, expected) ?? 60;
   const overrideS = parseMissedAfter(input.missedAfter);
   const graceS = overrideS ?? Math.max(2 * intervalS, DEFAULT_GRACE_FLOOR_S);
@@ -203,19 +200,16 @@ export function decideWatchdog(input: DecisionInput): {
   const deadline = new Date(effectiveExpected.getTime() + graceS * 1000);
   if (input.now < deadline) {
     return {
-      outcome: inDownWindow ? "skipped-down-window" : "skipped-on-time",
+      outcome: inDownWindow ? 'skipped-down-window' : 'skipped-on-time',
       expected,
       grace_s: graceS,
     };
   }
-  if (
-    input.lastMissedFiredAt &&
-    new Date(input.lastMissedFiredAt) > lastOkDate
-  ) {
-    return { outcome: "skipped-already-fired", expected, grace_s: graceS };
+  if (input.lastMissedFiredAt && new Date(input.lastMissedFiredAt) > lastOkDate) {
+    return { outcome: 'skipped-already-fired', expected, grace_s: graceS };
   }
   if (!input.adapterConfigured) {
-    return { outcome: "skipped-no-adapter", expected, grace_s: graceS };
+    return { outcome: 'skipped-no-adapter', expected, grace_s: graceS };
   }
-  return { outcome: "fired", expected, grace_s: graceS };
+  return { outcome: 'fired', expected, grace_s: graceS };
 }

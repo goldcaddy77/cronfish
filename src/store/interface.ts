@@ -12,22 +12,17 @@
 // methods with the transaction as a private impl detail — never a generic
 // `transaction(fn)` primitive (that would re-leak a driver object).
 
-import type { JobMeta } from "../jobs.ts";
-import type { ScheduleKind } from "../next-run.ts";
-import type { SlugRetention } from "../prune.ts";
+import type { JobMeta } from '../jobs.ts';
+import type { ScheduleKind } from '../next-run.ts';
+import type { SlugRetention } from '../prune.ts';
 
 // --- Enums (dialect-neutral) ---
 
-export type InvocationStatus =
-  | "running"
-  | "ok"
-  | "fail"
-  | "timeout"
-  | "crashed";
+export type InvocationStatus = 'running' | 'ok' | 'fail' | 'timeout' | 'crashed';
 // 'catchup' = the single coalesced post-downtime run (docs/v2-daemon.md).
-export type InvocationTrigger = "schedule" | "manual" | "retry" | "catchup";
-export type JobState = "active" | "disabled" | "deleted";
-export type AlertLedgerStatus = "sent" | "skipped" | "error" | "recovered";
+export type InvocationTrigger = 'schedule' | 'manual' | 'retry' | 'catchup';
+export type JobState = 'active' | 'disabled' | 'deleted';
+export type AlertLedgerStatus = 'sent' | 'skipped' | 'error' | 'recovered';
 
 // --- Row shapes (unchanged from db.ts) ---
 
@@ -74,7 +69,7 @@ export interface RunRequestRow {
   id: number;
   job_id: number;
   slug: string;
-  trigger: "manual";
+  trigger: 'manual';
   requested_at: string;
   file_path: string | null;
 }
@@ -232,41 +227,33 @@ export interface CronStore {
   close(): Promise<void>;
 
   // Jobs
-  upsertJob(
-    job: JobMeta,
-    fileMtimeIso?: string,
-    fileSizeBytes?: number,
-  ): Promise<void>;
+  upsertJob(job: JobMeta, fileMtimeIso?: string, fileSizeBytes?: number): Promise<void>;
   markDeleted(slugsPresent: string[]): Promise<void>;
   getJobIdBySlug(slug: string): Promise<number | null>;
   listEnabledJobs(): Promise<EnabledJobRow[]>;
   listDueJobs(nowIso: string): Promise<DueJobRow[]>;
   listJobSyncState(): Promise<JobSyncStateRow[]>;
   setJobNextRun(jobId: number, nextRunAtIso: string | null): Promise<void>;
-  setJobLastRun(
-    jobId: number,
-    lastRunAtIso: string,
-    lastStatus: InvocationStatus,
-  ): Promise<void>;
+  setJobLastRun(jobId: number, lastRunAtIso: string, lastStatus: InvocationStatus): Promise<void>;
 
   // Invocations
   startInvocation(
     jobId: number,
     trigger: InvocationTrigger,
     logPath: string,
-    opts?: { attempt?: number; scheduledFor?: string },
+    opts?: { attempt?: number; scheduledFor?: string }
   ): Promise<number>;
   finishInvocation(
     invocationId: number,
     status: InvocationStatus,
     exitCode: number | null,
     result?: InvocationResultRow,
-    attempt?: number,
+    attempt?: number
   ): Promise<void>;
   setInvocationAlert(
     invocationId: number,
     status: AlertLedgerStatus,
-    error: string | null,
+    error: string | null
   ): Promise<void>;
   // Repair rows left 'running' by a runner that is gone. Loads every 'running'
   // row, asks `isOrphan` about each, and flips the ones it accepts to 'crashed'
@@ -277,9 +264,7 @@ export interface CronStore {
   // The reverse order is safe too: finishInvocation writes unconditionally, so
   // a runner that finishes after being reconciled replaces 'crashed' with its
   // real status. Idempotent.
-  reconcileRunningInvocations(
-    isOrphan: (row: RunningInvocationRow) => boolean,
-  ): Promise<number>;
+  reconcileRunningInvocations(isOrphan: (row: RunningInvocationRow) => boolean): Promise<number>;
   // Every row still 'running' (a handful: one per live run), for a sweep that
   // needs to look at the run's process group and log before closing the row.
   listRunningInvocations(): Promise<RunningInvocationRow[]>;
@@ -290,20 +275,14 @@ export interface CronStore {
   // (excluding `excludingId`). Only scheduled runs alert, so only they define
   // the failure episode a `recovered` alert closes: a manual ok between a
   // scheduled fail and the next scheduled ok must not swallow the recovery.
-  getPreviousFinishedStatus(
-    jobId: number,
-    excludingId: number,
-  ): Promise<InvocationStatus | null>;
+  getPreviousFinishedStatus(jobId: number, excludingId: number): Promise<InvocationStatus | null>;
 
   // Run-requests
   insertRunRequest(jobId: number): Promise<number>;
   claimPendingRunRequests(nowIso?: string): Promise<RunRequestRow[]>;
   expireRunRequest(requestId: number): Promise<void>;
   clearRunRequestClaim(requestId: number): Promise<void>;
-  linkRunRequestInvocation(
-    requestId: number,
-    invocationId: number,
-  ): Promise<void>;
+  linkRunRequestInvocation(requestId: number, invocationId: number): Promise<void>;
   getRunRequest(requestId: number): Promise<RunRequestStatusRow | null>;
 
   // Alerts (missed-run dedup)
@@ -311,11 +290,7 @@ export interface CronStore {
   recordMissedAlert(jobId: number, expectedAtIso: string): Promise<number>;
 
   // Heartbeat
-  beatDaemonHeartbeat(opts: {
-    pid: number;
-    startedAt: string;
-    version?: string;
-  }): Promise<void>;
+  beatDaemonHeartbeat(opts: { pid: number; startedAt: string; version?: string }): Promise<void>;
   getDaemonHeartbeat(): Promise<DaemonHeartbeatRow | null>;
 
   // History / stats
@@ -330,10 +305,7 @@ export interface CronStore {
   listJobsWithLastInvocation(): Promise<JobWithLastInvocationRow[]>;
   getJobBySlug(slug: string): Promise<JobRow | null>;
   getLastInvocationStartedAt(slug: string): Promise<string | null>;
-  listInvocationsForSlug(
-    slug: string,
-    limit: number,
-  ): Promise<InvocationWithDurationRow[]>;
+  listInvocationsForSlug(slug: string, limit: number): Promise<InvocationWithDurationRow[]>;
   listAllInvocations(limit: number): Promise<InvocationWithSlugRow[]>;
   getInvocationWithDuration(id: number): Promise<InvocationWithSlugRow | null>;
   getLastResults(): Promise<LastResultRow[]>;

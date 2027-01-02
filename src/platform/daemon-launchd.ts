@@ -20,16 +20,16 @@ import {
   readdirSync,
   rmSync,
   writeFileSync,
-} from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { DEFAULT_PATH_DIRS, findBunDir } from "./launchd.ts";
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DEFAULT_PATH_DIRS, findBunDir } from './launchd.ts';
 
-const CLI_TS = resolve(import.meta.dir, "..", "cli.ts");
+const CLI_TS = resolve(import.meta.dir, '..', 'cli.ts');
 
 // Label suffixes that are NOT per-job plists and must survive both the
 // hot-swap teardown and `cronfish sync`'s stale-plist cleanup.
-export const RESERVED_LABEL_SUFFIXES = new Set(["daemon", "ui"]);
+export const RESERVED_LABEL_SUFFIXES = new Set(['daemon', 'ui']);
 
 export function daemonLabel(prefix: string): string {
   return `${prefix}.daemon`;
@@ -51,10 +51,10 @@ export interface DaemonServiceIo {
 export function defaultIo(): DaemonServiceIo {
   const uid = process.getuid?.() ?? 501;
   return {
-    launchAgentsDir: join(homedir(), "Library", "LaunchAgents"),
+    launchAgentsDir: join(homedir(), 'Library', 'LaunchAgents'),
     guiDomain: `gui/${uid}`,
     exec: (cmd) => {
-      const proc = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe" });
+      const proc = Bun.spawnSync(cmd, { stdout: 'pipe', stderr: 'pipe' });
       return {
         code: proc.exitCode ?? 0,
         out: new TextDecoder().decode(proc.stdout),
@@ -69,25 +69,21 @@ function plistPathFor(io: DaemonServiceIo, label: string): string {
 }
 
 function isLoaded(io: DaemonServiceIo, label: string): boolean {
-  const { code, out } = io.exec([
-    "launchctl",
-    "print",
-    `${io.guiDomain}/${label}`,
-  ]);
+  const { code, out } = io.exec(['launchctl', 'print', `${io.guiDomain}/${label}`]);
   return code === 0 && out.includes(label);
 }
 
 function bootout(io: DaemonServiceIo, label: string): void {
   const dest = plistPathFor(io, label);
   if (existsSync(dest)) {
-    io.exec(["launchctl", "bootout", io.guiDomain, dest]);
+    io.exec(['launchctl', 'bootout', io.guiDomain, dest]);
   } else {
-    io.exec(["launchctl", "bootout", `${io.guiDomain}/${label}`]);
+    io.exec(['launchctl', 'bootout', `${io.guiDomain}/${label}`]);
   }
 }
 
 function bootstrap(io: DaemonServiceIo, dest: string): void {
-  const { code, err, out } = io.exec(["launchctl", "bootstrap", io.guiDomain, dest]);
+  const { code, err, out } = io.exec(['launchctl', 'bootstrap', io.guiDomain, dest]);
   if (code !== 0) {
     throw new Error(`launchctl bootstrap failed (${code}): ${err || out}`);
   }
@@ -95,15 +91,12 @@ function bootstrap(io: DaemonServiceIo, dest: string): void {
 
 // Every `<prefix>.*.plist` in the LaunchAgents dir that is a per-JOB plist —
 // the reserved daemon/ui labels are excluded. Returns full labels.
-export function listPerJobLabels(
-  prefix: string,
-  io: DaemonServiceIo = defaultIo(),
-): string[] {
+export function listPerJobLabels(prefix: string, io: DaemonServiceIo = defaultIo()): string[] {
   if (!existsSync(io.launchAgentsDir)) return [];
   const dot = `${prefix}.`;
   return readdirSync(io.launchAgentsDir)
-    .filter((f) => f.startsWith(dot) && f.endsWith(".plist"))
-    .map((f) => f.replace(/\.plist$/, ""))
+    .filter((f) => f.startsWith(dot) && f.endsWith('.plist'))
+    .map((f) => f.replace(/\.plist$/, ''))
     .filter((label) => !RESERVED_LABEL_SUFFIXES.has(label.slice(dot.length)));
 }
 
@@ -122,7 +115,7 @@ export interface DaemonPlistConfig {
 // bounded instead (tailLines reads only the last TAIL_READ_BYTES) and
 // rotation is left to the operator/newsyslog if size ever matters.
 export function daemonLogPath(consumerRoot: string): string {
-  return join(consumerRoot, ".cronfish", "logs", "daemon", "daemon.log");
+  return join(consumerRoot, '.cronfish', 'logs', 'daemon', 'daemon.log');
 }
 
 export interface DaemonRender {
@@ -138,18 +131,13 @@ export function renderDaemonPlist(cfg: DaemonPlistConfig): DaemonRender {
   const bunDir = findBunDir(cfg.bunPath);
   if (!bunDir) {
     if (cfg.bunPath) {
-      throw new Error(
-        `.cronfish.json bun_path "${cfg.bunPath}" not found on disk.`,
-      );
+      throw new Error(`.cronfish.json bun_path "${cfg.bunPath}" not found on disk.`);
     }
     throw new Error(
-      "bun not found in $BUN_INSTALL/bin, /opt/homebrew/bin, ~/.bun/bin, /usr/local/bin, or PATH. Install: https://bun.sh (or set bun_path in .cronfish.json)",
+      'bun not found in $BUN_INSTALL/bin, /opt/homebrew/bin, ~/.bun/bin, /usr/local/bin, or PATH. Install: https://bun.sh (or set bun_path in .cronfish.json)'
     );
   }
-  const pathEnv = [
-    bunDir,
-    ...DEFAULT_PATH_DIRS.filter((d) => d !== bunDir),
-  ].join(":");
+  const pathEnv = [bunDir, ...DEFAULT_PATH_DIRS.filter((d) => d !== bunDir)].join(':');
   const label = daemonLabel(cfg.bundlePrefix);
   const logPath = daemonLogPath(cfg.consumerRoot);
   const contents = `<?xml version="1.0" encoding="UTF-8"?>
@@ -237,9 +225,7 @@ export interface InstallDaemonResult {
 //      tail of the daemon log inlined)
 // Idempotent: re-running with the daemon installed re-verifies and returns
 // changed=false without a reload.
-export async function installDaemon(
-  opts: InstallDaemonOpts,
-): Promise<InstallDaemonResult> {
+export async function installDaemon(opts: InstallDaemonOpts): Promise<InstallDaemonResult> {
   const io = opts.io ?? defaultIo();
   const log = opts.log ?? ((m: string) => console.log(m));
   const sleep = opts.sleep ?? ((ms: number) => Bun.sleep(ms));
@@ -250,7 +236,7 @@ export async function installDaemon(
   // Phase 1 — enumerate per-job plists.
   const perJob = listPerJobLabels(opts.bundlePrefix, io);
   log(
-    `[cronfish] daemon install 1/5: ${perJob.length} per-job plist(s) to retire${perJob.length ? `: ${perJob.join(", ")}` : ""}`,
+    `[cronfish] daemon install 1/5: ${perJob.length} per-job plist(s) to retire${perJob.length ? `: ${perJob.join(', ')}` : ''}`
   );
 
   // Phase 2 — bootout + remove each.
@@ -266,18 +252,18 @@ export async function installDaemon(
   const leftoverFiles = listPerJobLabels(opts.bundlePrefix, io);
   if (remaining.length > 0 || leftoverFiles.length > 0) {
     throw new Error(
-      `daemon install: per-job plists still present after teardown — loaded: [${remaining.join(", ")}], on disk: [${leftoverFiles.join(", ")}]. Not installing the daemon (both modes at once would double-fire).`,
+      `daemon install: per-job plists still present after teardown — loaded: [${remaining.join(', ')}], on disk: [${leftoverFiles.join(', ')}]. Not installing the daemon (both modes at once would double-fire).`
     );
   }
   log(`[cronfish] daemon install 3/5: per-job plists clear`);
 
   // Phase 4 — write + load the daemon plist (idempotent).
   mkdirSync(io.launchAgentsDir, { recursive: true });
-  mkdirSync(join(opts.consumerRoot, ".cronfish", "logs", "daemon"), {
+  mkdirSync(join(opts.consumerRoot, '.cronfish', 'logs', 'daemon'), {
     recursive: true,
   });
   const r = renderDaemonPlist(opts);
-  const prev = existsSync(plistPath) ? readFileSync(plistPath, "utf-8") : "";
+  const prev = existsSync(plistPath) ? readFileSync(plistPath, 'utf-8') : '';
   let changed: boolean;
   let reloadedAtMs: number | null = null;
   if (prev === r.contents && isLoaded(io, label)) {
@@ -285,7 +271,7 @@ export async function installDaemon(
     log(`[cronfish] daemon install 4/5: ${label} already up-to-date and loaded`);
   } else {
     if (existsSync(plistPath)) bootout(io, label);
-    writeFileSync(plistPath, r.contents, "utf-8");
+    writeFileSync(plistPath, r.contents, 'utf-8');
     reloadedAtMs = Date.now();
     bootstrap(io, plistPath);
     changed = true;
@@ -302,7 +288,7 @@ export async function installDaemon(
   // to kill), and on the no-op branch the healthy running daemon must NOT be
   // killed — plain kickstart is a harmless no-op there but rescues a
   // loaded-but-pended one.
-  io.exec(["launchctl", "kickstart", `${io.guiDomain}/${label}`]);
+  io.exec(['launchctl', 'kickstart', `${io.guiDomain}/${label}`]);
 
   // Phase 5 — heartbeat. After a (re)load the tick must be from the NEW
   // process (last_tick_at after the bootstrap); on a no-op re-install any
@@ -318,7 +304,7 @@ export async function installDaemon(
       if (fresh && (reloadedAtMs === null || tickMs >= reloadedAtMs)) {
         live = true;
         log(
-          `[cronfish] daemon install 5/5: heartbeat LIVE (pid ${hb.pid}, tick ${hb.last_tick_at})`,
+          `[cronfish] daemon install 5/5: heartbeat LIVE (pid ${hb.pid}, tick ${hb.last_tick_at})`
         );
         break;
       }
@@ -329,7 +315,7 @@ export async function installDaemon(
   if (!live) {
     const tail = tailLines(logPath, 5);
     throw new Error(
-      `daemon install: no live heartbeat within ${Math.round(waitMs / 1000)}s — check ${logPath}${tail ? `\nlast daemon log lines:\n${tail}` : ""}\nper-job plists were already retired — run \`cronfish sync\` to restore v1 scheduling, or retry \`cronfish daemon install\``,
+      `daemon install: no live heartbeat within ${Math.round(waitMs / 1000)}s — check ${logPath}${tail ? `\nlast daemon log lines:\n${tail}` : ''}\nper-job plists were already retired — run \`cronfish sync\` to restore v1 scheduling, or retry \`cronfish daemon install\``
     );
   }
 
@@ -345,21 +331,21 @@ export const TAIL_READ_BYTES = 8 * 1024;
 // only the final TAIL_READ_BYTES, never the whole file.
 export function tailLines(path: string, n: number): string {
   try {
-    const fd = openSync(path, "r");
+    const fd = openSync(path, 'r');
     try {
       const size = fstatSync(fd).size;
       const readLen = Math.min(size, TAIL_READ_BYTES);
-      if (readLen === 0) return "";
+      if (readLen === 0) return '';
       const buf = Buffer.alloc(readLen);
       const got = readSync(fd, buf, 0, readLen, size - readLen);
-      const text = buf.subarray(0, got).toString("utf-8").trimEnd();
-      if (!text) return "";
-      return text.split("\n").slice(-n).join("\n");
+      const text = buf.subarray(0, got).toString('utf-8').trimEnd();
+      if (!text) return '';
+      return text.split('\n').slice(-n).join('\n');
     } finally {
       closeSync(fd);
     }
   } catch {
-    return "";
+    return '';
   }
 }
 
@@ -374,9 +360,7 @@ export interface UninstallDaemonResult {
   label: string;
 }
 
-export function uninstallDaemon(
-  opts: UninstallDaemonOpts,
-): UninstallDaemonResult {
+export function uninstallDaemon(opts: UninstallDaemonOpts): UninstallDaemonResult {
   const io = opts.io ?? defaultIo();
   const log = opts.log ?? ((m: string) => console.log(m));
   const label = daemonLabel(opts.bundlePrefix);
@@ -390,7 +374,7 @@ export function uninstallDaemon(
     log(`[cronfish] daemon not installed (${label})`);
   }
   log(
-    `[cronfish] WARNING: per-job plists are NOT restored automatically — run \`cronfish sync\` to reinstall the v1 per-job schedule.`,
+    `[cronfish] WARNING: per-job plists are NOT restored automatically — run \`cronfish sync\` to reinstall the v1 per-job schedule.`
   );
   return { existed, label };
 }

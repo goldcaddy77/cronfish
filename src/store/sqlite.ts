@@ -8,13 +8,13 @@
 // pruneLedger) keep their transaction as a PRIVATE impl detail here; no generic
 // `transaction(fn)` primitive is exposed.
 
-import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import type { JobMeta } from "../jobs.ts";
-import { scheduleKind, type ScheduleKind } from "../next-run.ts";
-import { RUNNING_PROTECT_MS } from "../prune.ts";
-import { dbPath } from "./paths.ts";
+import { Database } from 'bun:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { JobMeta } from '../jobs.ts';
+import { scheduleKind, type ScheduleKind } from '../next-run.ts';
+import { RUNNING_PROTECT_MS } from '../prune.ts';
+import { dbPath } from './paths.ts';
 import type {
   AlertLedgerStatus,
   CronStore,
@@ -37,16 +37,16 @@ import type {
   RunRequestRow,
   RunRequestStatusRow,
   RunningInvocationRow,
-} from "./interface.ts";
-import { RUN_REQUEST_EXPIRY_MS } from "./interface.ts";
-import * as Q from "./sqlite-queries.ts";
+} from './interface.ts';
+import { RUN_REQUEST_EXPIRY_MS } from './interface.ts';
+import * as Q from './sqlite-queries.ts';
 
 function nowIso(): string {
   return new Date().toISOString();
 }
 
-function scheduleAsText(schedule: JobMeta["schedule"]): string {
-  if (schedule === undefined) return "manual";
+function scheduleAsText(schedule: JobMeta['schedule']): string {
+  if (schedule === undefined) return 'manual';
   return String(schedule);
 }
 
@@ -74,9 +74,8 @@ export class SqliteStore implements CronStore {
   // migration tests can verify the fresh-db and upgraded-db paths converge.
   async migrate(upTo?: number): Promise<void> {
     const target = upTo ?? Q.MIGRATIONS.length;
-    const current = (
-      this.#db.query("PRAGMA user_version").get() as { user_version: number }
-    ).user_version;
+    const current = (this.#db.query('PRAGMA user_version').get() as { user_version: number })
+      .user_version;
     for (let v = current; v < target; v++) {
       const step = Q.MIGRATIONS[v]!;
       this.#db.transaction(() => {
@@ -95,18 +94,14 @@ export class SqliteStore implements CronStore {
   // `fileMtimeIso`/`fileSizeBytes` are the job file's stat, when the caller has
   // it (the daemon's change scan) — omitted, the stored values are left
   // untouched.
-  async upsertJob(
-    job: JobMeta,
-    fileMtimeIso?: string,
-    fileSizeBytes?: number,
-  ): Promise<void> {
+  async upsertJob(job: JobMeta, fileMtimeIso?: string, fileSizeBytes?: number): Promise<void> {
     // schedule_kind mirrors the schedule text; `manual` in scheduleAsText
     // covers the schedule-less case, so a parse failure just stores NULL.
     // One-time jobs (run_at, no schedule) are 'once' — a next_run_at with no
     // recurrence — NOT 'manual', or the daemon would never dispatch them.
     let kind: ScheduleKind | null = null;
     if (job.oneTime) {
-      kind = "once";
+      kind = 'once';
     } else {
       try {
         kind = scheduleKind(scheduleAsText(job.schedule));
@@ -119,11 +114,11 @@ export class SqliteStore implements CronStore {
       $enabled: job.enabled ? 1 : 0,
       $timeout_s: job.timeout ?? null,
       $retries: job.retries ?? 0,
-      $concurrency: job.concurrency ?? "skip",
+      $concurrency: job.concurrency ?? 'skip',
       $model: job.model ?? null,
       $description: job.description ?? null,
       $now: nowIso(),
-      $state: job.enabled ? "active" : "disabled",
+      $state: job.enabled ? 'active' : 'disabled',
       $schedule_kind: kind,
       $file_path: job.path,
       $file_mtime: fileMtimeIso ?? null,
@@ -139,9 +134,7 @@ export class SqliteStore implements CronStore {
     }
     const params: Record<string, string> = { $now: now };
     slugsPresent.forEach((s, i) => (params[`$s${i}`] = s));
-    this.#db
-      .prepare(Q.buildSqliteMarkDeletedExcept(slugsPresent.length))
-      .run(params);
+    this.#db.prepare(Q.buildSqliteMarkDeletedExcept(slugsPresent.length)).run(params);
   }
 
   async getJobIdBySlug(slug: string): Promise<number | null> {
@@ -156,30 +149,21 @@ export class SqliteStore implements CronStore {
   }
 
   async listDueJobs(nowIsoStr: string): Promise<DueJobRow[]> {
-    return this.#db
-      .query(Q.SQLITE_LIST_DUE_JOBS)
-      .all({ $now: nowIsoStr }) as DueJobRow[];
+    return this.#db.query(Q.SQLITE_LIST_DUE_JOBS).all({ $now: nowIsoStr }) as DueJobRow[];
   }
 
   async listJobSyncState(): Promise<JobSyncStateRow[]> {
-    return this.#db
-      .query(Q.SQLITE_LIST_JOB_SYNC_STATE)
-      .all() as JobSyncStateRow[];
+    return this.#db.query(Q.SQLITE_LIST_JOB_SYNC_STATE).all() as JobSyncStateRow[];
   }
 
-  async setJobNextRun(
-    jobId: number,
-    nextRunAtIso: string | null,
-  ): Promise<void> {
-    this.#db
-      .prepare(Q.SQLITE_SET_JOB_NEXT_RUN)
-      .run({ $id: jobId, $next: nextRunAtIso });
+  async setJobNextRun(jobId: number, nextRunAtIso: string | null): Promise<void> {
+    this.#db.prepare(Q.SQLITE_SET_JOB_NEXT_RUN).run({ $id: jobId, $next: nextRunAtIso });
   }
 
   async setJobLastRun(
     jobId: number,
     lastRunAtIso: string,
-    lastStatus: InvocationStatus,
+    lastStatus: InvocationStatus
   ): Promise<void> {
     this.#db
       .prepare(Q.SQLITE_SET_JOB_LAST_RUN)
@@ -192,7 +176,7 @@ export class SqliteStore implements CronStore {
     jobId: number,
     trigger: InvocationTrigger,
     logPath: string,
-    opts?: { attempt?: number; scheduledFor?: string },
+    opts?: { attempt?: number; scheduledFor?: string }
   ): Promise<number> {
     const res = this.#db.prepare(Q.SQLITE_START_INVOCATION).run({
       $job_id: jobId,
@@ -210,14 +194,14 @@ export class SqliteStore implements CronStore {
     status: InvocationStatus,
     exitCode: number | null,
     result?: InvocationResultRow,
-    attempt?: number,
+    attempt?: number
   ): Promise<void> {
     // duration_ms is materialized at finish time so reporting never does TEXT
     // date math at query time.
     const now = nowIso();
-    const startedRow = this.#db
-      .query(Q.SQLITE_INVOCATION_STARTED_AT)
-      .get({ $id: invocationId }) as { started_at: string } | undefined;
+    const startedRow = this.#db.query(Q.SQLITE_INVOCATION_STARTED_AT).get({ $id: invocationId }) as
+      | { started_at: string }
+      | undefined;
     const durationMs = startedRow
       ? Math.max(0, Date.parse(now) - Date.parse(startedRow.started_at))
       : null;
@@ -229,12 +213,7 @@ export class SqliteStore implements CronStore {
       $status: status,
       $exit_code: exitCode,
       $result_summary: result?.summary ?? null,
-      $result_ok:
-        result?.ok === undefined || result?.ok === null
-          ? null
-          : result.ok
-            ? 1
-            : 0,
+      $result_ok: result?.ok === undefined || result?.ok === null ? null : result.ok ? 1 : 0,
       $result_json: result?.json ?? null,
       $result_truncated: result?.truncated ? 1 : 0,
     });
@@ -242,11 +221,9 @@ export class SqliteStore implements CronStore {
 
   // See CronStore.reconcileRunningInvocations.
   async reconcileRunningInvocations(
-    isOrphan: (row: RunningInvocationRow) => boolean,
+    isOrphan: (row: RunningInvocationRow) => boolean
   ): Promise<number> {
-    const rows = this.#db
-      .query(Q.SQLITE_LIST_RUNNING)
-      .all() as RunningInvocationRow[];
+    const rows = this.#db.query(Q.SQLITE_LIST_RUNNING).all() as RunningInvocationRow[];
     const stmt = this.#db.prepare(Q.SQLITE_RECONCILE_RUNNING);
     const now = nowIso();
     let flipped = 0;
@@ -266,33 +243,28 @@ export class SqliteStore implements CronStore {
   async setInvocationAlert(
     invocationId: number,
     status: AlertLedgerStatus,
-    error: string | null,
+    error: string | null
   ): Promise<void> {
     this.#db
       .prepare(Q.SQLITE_SET_INVOCATION_ALERT)
       .run({ $id: invocationId, $status: status, $error: error });
   }
 
-  async setInvocationLogPath(
-    invocationId: number,
-    logPath: string,
-  ): Promise<void> {
-    this.#db
-      .prepare(Q.SQLITE_SET_INVOCATION_LOG_PATH)
-      .run({ $p: logPath, $id: invocationId });
+  async setInvocationLogPath(invocationId: number, logPath: string): Promise<void> {
+    this.#db.prepare(Q.SQLITE_SET_INVOCATION_LOG_PATH).run({ $p: logPath, $id: invocationId });
   }
 
   async getInvocationLogPath(invocationId: number): Promise<string | null> {
-    const row = this.#db
-      .query(Q.SQLITE_GET_INVOCATION_LOG_PATH)
-      .get({ $id: invocationId }) as { log_path: string } | undefined;
+    const row = this.#db.query(Q.SQLITE_GET_INVOCATION_LOG_PATH).get({ $id: invocationId }) as
+      | { log_path: string }
+      | undefined;
     return row?.log_path ?? null;
   }
 
   async getLastOkStartedAt(jobId: number): Promise<string | null> {
-    const row = this.#db
-      .query(Q.SQLITE_LAST_OK_STARTED_AT)
-      .get({ $job_id: jobId }) as { started_at: string } | undefined;
+    const row = this.#db.query(Q.SQLITE_LAST_OK_STARTED_AT).get({ $job_id: jobId }) as
+      | { started_at: string }
+      | undefined;
     return row?.started_at ?? null;
   }
 
@@ -302,29 +274,24 @@ export class SqliteStore implements CronStore {
   // either (POS-555).
   async getPreviousFinishedStatus(
     jobId: number,
-    excludingId: number,
+    excludingId: number
   ): Promise<InvocationStatus | null> {
     const row = this.#db
       .query(Q.SQLITE_PREVIOUS_FINISHED_STATUS)
-      .get({ $job_id: jobId, $id: excludingId }) as
-      | { status: InvocationStatus }
-      | undefined;
+      .get({ $job_id: jobId, $id: excludingId }) as { status: InvocationStatus } | undefined;
     return row?.status ?? null;
   }
 
   // --- Missed-run alerts ---
 
   async getLatestMissedFiredAt(jobId: number): Promise<string | null> {
-    const row = this.#db
-      .query(Q.SQLITE_LATEST_MISSED_FIRED_AT)
-      .get({ $job_id: jobId }) as { fired_at: string } | undefined;
+    const row = this.#db.query(Q.SQLITE_LATEST_MISSED_FIRED_AT).get({ $job_id: jobId }) as
+      | { fired_at: string }
+      | undefined;
     return row?.fired_at ?? null;
   }
 
-  async recordMissedAlert(
-    jobId: number,
-    expectedAtIso: string,
-  ): Promise<number> {
+  async recordMissedAlert(jobId: number, expectedAtIso: string): Promise<number> {
     const res = this.#db.prepare(Q.SQLITE_RECORD_MISSED_ALERT).run({
       $job_id: jobId,
       $expected_at: expectedAtIso,
@@ -352,15 +319,9 @@ export class SqliteStore implements CronStore {
   async claimPendingRunRequests(nowIsoStr?: string): Promise<RunRequestRow[]> {
     const now = nowIsoStr ?? nowIso();
     return this.#db.transaction(() => {
-      const cutoff = new Date(
-        Date.parse(now) - RUN_REQUEST_EXPIRY_MS,
-      ).toISOString();
-      this.#db
-        .prepare(Q.SQLITE_EXPIRE_STALE_RUN_REQUESTS)
-        .run({ $now: now, $cutoff: cutoff });
-      const rows = this.#db
-        .query(Q.SQLITE_SELECT_CLAIMABLE_RUN_REQUESTS)
-        .all() as RunRequestRow[];
+      const cutoff = new Date(Date.parse(now) - RUN_REQUEST_EXPIRY_MS).toISOString();
+      this.#db.prepare(Q.SQLITE_EXPIRE_STALE_RUN_REQUESTS).run({ $now: now, $cutoff: cutoff });
+      const rows = this.#db.query(Q.SQLITE_SELECT_CLAIMABLE_RUN_REQUESTS).all() as RunRequestRow[];
       const claim = this.#db.prepare(Q.SQLITE_CLAIM_RUN_REQUEST);
       for (const r of rows) claim.run({ $id: r.id, $now: now });
       return rows;
@@ -368,28 +329,23 @@ export class SqliteStore implements CronStore {
   }
 
   async expireRunRequest(requestId: number): Promise<void> {
-    this.#db
-      .prepare(Q.SQLITE_EXPIRE_RUN_REQUEST)
-      .run({ $id: requestId, $now: nowIso() });
+    this.#db.prepare(Q.SQLITE_EXPIRE_RUN_REQUEST).run({ $id: requestId, $now: nowIso() });
   }
 
   async clearRunRequestClaim(requestId: number): Promise<void> {
     this.#db.prepare(Q.SQLITE_CLEAR_RUN_REQUEST_CLAIM).run({ $id: requestId });
   }
 
-  async linkRunRequestInvocation(
-    requestId: number,
-    invocationId: number,
-  ): Promise<void> {
+  async linkRunRequestInvocation(requestId: number, invocationId: number): Promise<void> {
     this.#db
       .prepare(Q.SQLITE_LINK_RUN_REQUEST_INVOCATION)
       .run({ $id: requestId, $inv: invocationId });
   }
 
   async getRunRequest(requestId: number): Promise<RunRequestStatusRow | null> {
-    const row = this.#db
-      .query(Q.SQLITE_GET_RUN_REQUEST)
-      .get({ $id: requestId }) as RunRequestStatusRow | undefined;
+    const row = this.#db.query(Q.SQLITE_GET_RUN_REQUEST).get({ $id: requestId }) as
+      | RunRequestStatusRow
+      | undefined;
     return row ?? null;
   }
 
@@ -411,16 +367,14 @@ export class SqliteStore implements CronStore {
   }
 
   async getDaemonHeartbeat(): Promise<DaemonHeartbeatRow | null> {
-    const row = this.#db.query(Q.SQLITE_GET_HEARTBEAT).get() as
-      | DaemonHeartbeatRow
-      | undefined;
+    const row = this.#db.query(Q.SQLITE_GET_HEARTBEAT).get() as DaemonHeartbeatRow | undefined;
     return row ?? null;
   }
 
   // --- Reporting ---
 
   async listRunHistory(
-    opts: { slug?: string; limit?: number; sinceIso?: string } = {},
+    opts: { slug?: string; limit?: number; sinceIso?: string } = {}
   ): Promise<RunHistoryRow[]> {
     return this.#db.query(Q.SQLITE_LIST_RUN_HISTORY).all({
       $slug: opts.slug ?? null,
@@ -436,12 +390,13 @@ export class SqliteStore implements CronStore {
     const since = opts.sinceIso ?? null;
     const rows = this.#db.query(Q.SQLITE_JOB_STATS).all({ $since: since }) as (Omit<
       JobStatsRow,
-      "success_rate" | "p95_duration_ms"
+      'success_rate' | 'p95_duration_ms'
     > & { finished: number })[];
 
-    const durations = this.#db
-      .query(Q.SQLITE_JOB_STATS_DURATIONS)
-      .all({ $since: since }) as { slug: string; duration_ms: number }[];
+    const durations = this.#db.query(Q.SQLITE_JOB_STATS_DURATIONS).all({ $since: since }) as {
+      slug: string;
+      duration_ms: number;
+    }[];
     const bySlug = new Map<string, number[]>();
     for (const d of durations) {
       let list = bySlug.get(d.slug);
@@ -452,9 +407,7 @@ export class SqliteStore implements CronStore {
     return rows.map(({ finished, ...row }) => {
       const sorted = bySlug.get(row.slug) ?? [];
       const p95 =
-        sorted.length === 0
-          ? null
-          : sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)];
+        sorted.length === 0 ? null : sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)];
       return {
         ...row,
         success_rate: finished > 0 ? row.ok / finished : null,
@@ -472,37 +425,28 @@ export class SqliteStore implements CronStore {
   }
 
   async getJobBySlug(slug: string): Promise<JobRow | null> {
-    const row = this.#db.query(Q.SQLITE_GET_JOB_BY_SLUG).get(slug) as
-      | JobRow
-      | undefined;
+    const row = this.#db.query(Q.SQLITE_GET_JOB_BY_SLUG).get(slug) as JobRow | undefined;
     return row ?? null;
   }
 
   async getLastInvocationStartedAt(slug: string): Promise<string | null> {
-    const row = this.#db
-      .query(Q.SQLITE_LAST_INVOCATION_STARTED_AT)
-      .get(slug) as { started_at: string | null } | undefined;
+    const row = this.#db.query(Q.SQLITE_LAST_INVOCATION_STARTED_AT).get(slug) as
+      | { started_at: string | null }
+      | undefined;
     return row?.started_at ?? null;
   }
 
-  async listInvocationsForSlug(
-    slug: string,
-    limit: number,
-  ): Promise<InvocationWithDurationRow[]> {
+  async listInvocationsForSlug(slug: string, limit: number): Promise<InvocationWithDurationRow[]> {
     return this.#db
       .query(Q.SQLITE_LIST_INVOCATIONS_FOR_SLUG)
       .all(slug, limit) as InvocationWithDurationRow[];
   }
 
   async listAllInvocations(limit: number): Promise<InvocationWithSlugRow[]> {
-    return this.#db
-      .query(Q.SQLITE_LIST_ALL_INVOCATIONS)
-      .all(limit) as InvocationWithSlugRow[];
+    return this.#db.query(Q.SQLITE_LIST_ALL_INVOCATIONS).all(limit) as InvocationWithSlugRow[];
   }
 
-  async getInvocationWithDuration(
-    id: number,
-  ): Promise<InvocationWithSlugRow | null> {
+  async getInvocationWithDuration(id: number): Promise<InvocationWithSlugRow | null> {
     const row = this.#db.query(Q.SQLITE_GET_INVOCATION_WITH_DURATION).get(id) as
       | InvocationWithSlugRow
       | undefined;
@@ -534,16 +478,12 @@ export class SqliteStore implements CronStore {
         if (opts.onlySlug && job.slug !== opts.onlySlug) continue;
         const retention = opts.perSlug?.[job.slug] ?? opts.global;
         if (retention.maxAgeDays === undefined) continue;
-        const cutoff = new Date(
-          nowMs - retention.maxAgeDays * 86_400_000,
-        ).toISOString();
+        const cutoff = new Date(nowMs - retention.maxAgeDays * 86_400_000).toISOString();
         const p = { $job: job.id, $cutoff: cutoff };
 
         if (opts.dryRun) {
-          const count = (
-            sql: string,
-            params: Record<string, string | number>,
-          ): number => (this.#db.query(sql).get(params) as { n: number }).n;
+          const count = (sql: string, params: Record<string, string | number>): number =>
+            (this.#db.query(sql).get(params) as { n: number }).n;
           report.missedAlerts += count(Q.SQLITE_PRUNE_COUNT_MISSED, p);
           report.runRequests += count(Q.SQLITE_PRUNE_COUNT_RUN_REQUESTS, p);
           report.invocations += count(Q.SQLITE_PRUNE_COUNT_INVOCATIONS, {
@@ -571,21 +511,15 @@ export class SqliteStore implements CronStore {
     for (const { p, pInv } of targets) {
       if (opts.signal?.aborted) break;
       this.#db.transaction(() => {
-        report.missedAlerts += this.#db
-          .prepare(Q.SQLITE_PRUNE_DELETE_MISSED)
-          .run(p).changes;
-        report.runRequests += this.#db
-          .prepare(Q.SQLITE_PRUNE_DELETE_RUN_REQUESTS)
-          .run(p).changes;
+        report.missedAlerts += this.#db.prepare(Q.SQLITE_PRUNE_DELETE_MISSED).run(p).changes;
+        report.runRequests += this.#db.prepare(Q.SQLITE_PRUNE_DELETE_RUN_REQUESTS).run(p).changes;
         // A surviving run request may still reference a doomed invocation
         // (foreign_keys=ON would abort the delete) — sever the link first.
         this.#db.prepare(Q.SQLITE_PRUNE_NULL_RUN_REQUEST_REFS).run(pInv);
       })();
       const batch = { ...pInv, $limit: PRUNE_BATCH_ROWS };
       for (;;) {
-        const n = this.#db
-          .prepare(Q.SQLITE_PRUNE_DELETE_INVOCATIONS_BATCH)
-          .run(batch).changes;
+        const n = this.#db.prepare(Q.SQLITE_PRUNE_DELETE_INVOCATIONS_BATCH).run(batch).changes;
         report.invocations += n;
         // Yield after EVERY statement, so many small jobs back to back can't
         // hold the loop either.
@@ -601,18 +535,16 @@ export class SqliteStore implements CronStore {
 // exact db.ts order, run migrations, and return a ready SqliteStore. This is
 // the SQLite-specific opener; store-agnostic dispatch (sqlite vs postgres) lives
 // in open.ts, which re-exports the public `openStore`/`tryOpenStore` names.
-export async function openSqliteStore(
-  consumerRoot: string,
-): Promise<SqliteStore> {
+export async function openSqliteStore(consumerRoot: string): Promise<SqliteStore> {
   const path = dbPath(consumerRoot);
   mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA foreign_keys = ON");
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA foreign_keys = ON');
   // The daemon, runner children, and CLI verbs all hit this file concurrently.
   // Without a busy timeout a writer collision surfaces as an instant
   // SQLITE_BUSY error; 5s of retry absorbs normal contention.
-  db.exec("PRAGMA busy_timeout = 5000");
+  db.exec('PRAGMA busy_timeout = 5000');
   const store = new SqliteStore(db);
   await store.migrate();
   return store;
@@ -624,7 +556,7 @@ export async function openSqliteStore(
 // schema. Exactly today's behavior, preserved for the sqlite dispatch branch.
 export async function tryOpenSqliteStore(
   consumerRoot: string,
-  opts: { readonly?: boolean } = {},
+  opts: { readonly?: boolean } = {}
 ): Promise<CronStore | null> {
   const path = dbPath(consumerRoot);
   try {

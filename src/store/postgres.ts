@@ -14,9 +14,9 @@
 // pruneLedger) run inside `sql.begin(...)` transactions — the transaction is a
 // private impl detail, never a leaked `transaction(fn)` primitive.
 
-import type { JobMeta } from "../jobs.ts";
-import { scheduleKind, type ScheduleKind } from "../next-run.ts";
-import { RUNNING_PROTECT_MS } from "../prune.ts";
+import type { JobMeta } from '../jobs.ts';
+import { scheduleKind, type ScheduleKind } from '../next-run.ts';
+import { RUNNING_PROTECT_MS } from '../prune.ts';
 import type {
   AlertLedgerStatus,
   CronStore,
@@ -39,9 +39,9 @@ import type {
   RunRequestRow,
   RunRequestStatusRow,
   RunningInvocationRow,
-} from "./interface.ts";
-import { RUN_REQUEST_EXPIRY_MS } from "./interface.ts";
-import { buildPostgresQueries, type PgQuery } from "./postgres-queries.ts";
+} from './interface.ts';
+import { RUN_REQUEST_EXPIRY_MS } from './interface.ts';
+import { buildPostgresQueries, type PgQuery } from './postgres-queries.ts';
 
 // Minimal structural type for the Bun.sql handle we use — a tagged-template
 // callable that also carries `unsafe`, `begin`, and `end`. Typed here (rather
@@ -53,9 +53,7 @@ interface BunSqlTx {
 interface BunSql extends BunSqlTx {
   begin<T>(fn: (tx: BunSqlTx) => Promise<T>): Promise<T>;
   end(): Promise<void>;
-  (strings: TemplateStringsArray, ...vals: unknown[]): Promise<
-    Record<string, unknown>[]
-  >;
+  (strings: TemplateStringsArray, ...vals: unknown[]): Promise<Record<string, unknown>[]>;
 }
 
 // Connection pool bounds. `idleTimeout` is in seconds (Bun.sql's unit).
@@ -99,7 +97,7 @@ interface BunSqlOptions {
 // The exact options handed to Bun.sql, with defaults applied. Exported so a
 // test can assert what reaches the pool without opening a connection.
 export function poolOptions(
-  opts: Pick<PostgresStoreOptions, "url" | "max" | "idleTimeout">,
+  opts: Pick<PostgresStoreOptions, 'url' | 'max' | 'idleTimeout'>
 ): BunSqlOptions {
   return {
     url: opts.url,
@@ -112,8 +110,8 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function scheduleAsText(schedule: JobMeta["schedule"]): string {
-  if (schedule === undefined) return "manual";
+function scheduleAsText(schedule: JobMeta['schedule']): string {
+  if (schedule === undefined) return 'manual';
   return String(schedule);
 }
 
@@ -121,7 +119,7 @@ function scheduleAsText(schedule: JobMeta["schedule"]): string {
 // number, preserving null. This is the row-shape bridge to SqliteStore.
 function num(v: unknown): number | null {
   if (v === null || v === undefined) return null;
-  if (typeof v === "number") return v;
+  if (typeof v === 'number') return v;
   return Number(v);
 }
 
@@ -150,8 +148,7 @@ export class PostgresStore implements CronStore {
   // transaction (the daemon's ledger prune) and the tick's statements share it,
   // and extra statements queue rather than fail. Callers may override both.
   static async open(opts: PostgresStoreOptions): Promise<PostgresStore> {
-    const SQL = (Bun as unknown as { SQL: new (o: BunSqlOptions) => BunSql })
-      .SQL;
+    const SQL = (Bun as unknown as { SQL: new (o: BunSqlOptions) => BunSql }).SQL;
     const sql = new SQL(poolOptions(opts));
     const store = new PostgresStore(sql, opts.schema);
     await store.migrate();
@@ -183,9 +180,7 @@ export class PostgresStore implements CronStore {
     ];
 
     const target = Math.min(upTo ?? steps.length, steps.length);
-    const cur = reqNum(
-      (await this.#sql.unsafe(this.#q.maxMigrationVersion))[0]!.version,
-    );
+    const cur = reqNum((await this.#sql.unsafe(this.#q.maxMigrationVersion))[0]!.version);
     for (let v = cur; v < target; v++) {
       const step = steps[v]!;
       await this.#sql.begin(async (tx) => {
@@ -202,14 +197,10 @@ export class PostgresStore implements CronStore {
 
   // --- Jobs ---
 
-  async upsertJob(
-    job: JobMeta,
-    fileMtimeIso?: string,
-    fileSizeBytes?: number,
-  ): Promise<void> {
+  async upsertJob(job: JobMeta, fileMtimeIso?: string, fileSizeBytes?: number): Promise<void> {
     let kind: ScheduleKind | null = null;
     if (job.oneTime) {
-      kind = "once";
+      kind = 'once';
     } else {
       try {
         kind = scheduleKind(scheduleAsText(job.schedule));
@@ -223,16 +214,16 @@ export class PostgresStore implements CronStore {
         enabled: job.enabled ? 1 : 0,
         timeout_s: job.timeout ?? null,
         retries: job.retries ?? 0,
-        concurrency: job.concurrency ?? "skip",
+        concurrency: job.concurrency ?? 'skip',
         model: job.model ?? null,
         description: job.description ?? null,
         now: nowIso(),
-        state: job.enabled ? "active" : "disabled",
+        state: job.enabled ? 'active' : 'disabled',
         schedule_kind: kind,
         file_path: job.path,
         file_mtime: fileMtimeIso ?? null,
         file_size: fileSizeBytes ?? null,
-      }),
+      })
     );
   }
 
@@ -266,7 +257,7 @@ export class PostgresStore implements CronStore {
       slug: r.slug as string,
       kind: r.kind as string,
       schedule: r.schedule as string,
-      schedule_kind: r.schedule_kind as DueJobRow["schedule_kind"],
+      schedule_kind: r.schedule_kind as DueJobRow['schedule_kind'],
       next_run_at: r.next_run_at as string,
       last_run_at: (r.last_run_at as string | null) ?? null,
       concurrency: r.concurrency as string,
@@ -281,9 +272,9 @@ export class PostgresStore implements CronStore {
     return rows.map((r) => ({
       id: reqNum(r.id),
       slug: r.slug as string,
-      state: r.state as JobSyncStateRow["state"],
+      state: r.state as JobSyncStateRow['state'],
       schedule: r.schedule as string,
-      schedule_kind: r.schedule_kind as JobSyncStateRow["schedule_kind"],
+      schedule_kind: r.schedule_kind as JobSyncStateRow['schedule_kind'],
       file_mtime: (r.file_mtime as string | null) ?? null,
       file_size: num(r.file_size),
       next_run_at: (r.next_run_at as string | null) ?? null,
@@ -291,17 +282,14 @@ export class PostgresStore implements CronStore {
     }));
   }
 
-  async setJobNextRun(
-    jobId: number,
-    nextRunAtIso: string | null,
-  ): Promise<void> {
+  async setJobNextRun(jobId: number, nextRunAtIso: string | null): Promise<void> {
     await this.run(this.#q.setJobNextRun(jobId, nextRunAtIso));
   }
 
   async setJobLastRun(
     jobId: number,
     lastRunAtIso: string,
-    lastStatus: InvocationStatus,
+    lastStatus: InvocationStatus
   ): Promise<void> {
     await this.run(this.#q.setJobLastRun(jobId, lastRunAtIso, lastStatus));
   }
@@ -312,7 +300,7 @@ export class PostgresStore implements CronStore {
     jobId: number,
     trigger: InvocationTrigger,
     logPath: string,
-    opts?: { attempt?: number; scheduledFor?: string },
+    opts?: { attempt?: number; scheduledFor?: string }
   ): Promise<number> {
     const rows = await this.run(
       this.#q.startInvocation({
@@ -322,7 +310,7 @@ export class PostgresStore implements CronStore {
         log_path: logPath,
         attempt: opts?.attempt ?? 1,
         scheduled_for: opts?.scheduledFor ?? null,
-      }),
+      })
     );
     return reqNum(rows[0]!.id);
   }
@@ -332,16 +320,12 @@ export class PostgresStore implements CronStore {
     status: InvocationStatus,
     exitCode: number | null,
     result?: InvocationResultRow,
-    attempt?: number,
+    attempt?: number
   ): Promise<void> {
     const now = nowIso();
-    const startedRows = await this.run(
-      this.#q.invocationStartedAt(invocationId),
-    );
+    const startedRows = await this.run(this.#q.invocationStartedAt(invocationId));
     const startedAt = startedRows[0]?.started_at as string | undefined;
-    const durationMs = startedAt
-      ? Math.max(0, Date.parse(now) - Date.parse(startedAt))
-      : null;
+    const durationMs = startedAt ? Math.max(0, Date.parse(now) - Date.parse(startedAt)) : null;
     await this.run(
       this.#q.finishInvocation({
         id: invocationId,
@@ -351,31 +335,24 @@ export class PostgresStore implements CronStore {
         duration_ms: durationMs,
         attempt: attempt ?? null,
         result_summary: result?.summary ?? null,
-        result_ok:
-          result?.ok === undefined || result?.ok === null
-            ? null
-            : result.ok
-              ? 1
-              : 0,
+        result_ok: result?.ok === undefined || result?.ok === null ? null : result.ok ? 1 : 0,
         result_json: result?.json ?? null,
         result_truncated: result?.truncated ? 1 : 0,
-      }),
+      })
     );
   }
 
   // See CronStore.reconcileRunningInvocations. The flip count comes from
   // Bun.sql's affected-row `.count` (no RETURNING, so the array is empty).
   async reconcileRunningInvocations(
-    isOrphan: (row: RunningInvocationRow) => boolean,
+    isOrphan: (row: RunningInvocationRow) => boolean
   ): Promise<number> {
     const rows = await this.listRunningInvocations();
     const now = nowIso();
     let flipped = 0;
     for (const row of rows) {
       if (!isOrphan(row)) continue;
-      flipped += affected(
-        await this.run(this.#q.reconcileRunning(row.id, now)),
-      );
+      flipped += affected(await this.run(this.#q.reconcileRunning(row.id, now)));
     }
     return flipped;
   }
@@ -395,15 +372,12 @@ export class PostgresStore implements CronStore {
   async setInvocationAlert(
     invocationId: number,
     status: AlertLedgerStatus,
-    error: string | null,
+    error: string | null
   ): Promise<void> {
     await this.run(this.#q.setInvocationAlert(invocationId, status, error));
   }
 
-  async setInvocationLogPath(
-    invocationId: number,
-    logPath: string,
-  ): Promise<void> {
+  async setInvocationLogPath(invocationId: number, logPath: string): Promise<void> {
     await this.run(this.#q.setInvocationLogPath(invocationId, logPath));
   }
 
@@ -419,11 +393,9 @@ export class PostgresStore implements CronStore {
 
   async getPreviousFinishedStatus(
     jobId: number,
-    excludingId: number,
+    excludingId: number
   ): Promise<InvocationStatus | null> {
-    const rows = await this.run(
-      this.#q.previousFinishedStatus(jobId, excludingId),
-    );
+    const rows = await this.run(this.#q.previousFinishedStatus(jobId, excludingId));
     return (rows[0]?.status as InvocationStatus | undefined) ?? null;
   }
 
@@ -434,13 +406,8 @@ export class PostgresStore implements CronStore {
     return (rows[0]?.fired_at as string | undefined) ?? null;
   }
 
-  async recordMissedAlert(
-    jobId: number,
-    expectedAtIso: string,
-  ): Promise<number> {
-    const rows = await this.run(
-      this.#q.recordMissedAlert(jobId, expectedAtIso, nowIso()),
-    );
+  async recordMissedAlert(jobId: number, expectedAtIso: string): Promise<number> {
+    const rows = await this.run(this.#q.recordMissedAlert(jobId, expectedAtIso, nowIso()));
     return reqNum(rows[0]!.id);
   }
 
@@ -458,9 +425,7 @@ export class PostgresStore implements CronStore {
   // shape (id/job_id coerced from BIGINT strings).
   async claimPendingRunRequests(nowIsoStr?: string): Promise<RunRequestRow[]> {
     const now = nowIsoStr ?? nowIso();
-    const cutoff = new Date(
-      Date.parse(now) - RUN_REQUEST_EXPIRY_MS,
-    ).toISOString();
+    const cutoff = new Date(Date.parse(now) - RUN_REQUEST_EXPIRY_MS).toISOString();
     const claimed = await this.#sql.begin(async (tx) => {
       const expire = this.#q.expireStaleRunRequests(now, cutoff);
       await tx.unsafe(expire.text, expire.values);
@@ -474,16 +439,12 @@ export class PostgresStore implements CronStore {
         id: reqNum(r.id),
         job_id: reqNum(r.job_id),
         slug: r.slug as string,
-        trigger: "manual" as const,
+        trigger: 'manual' as const,
         requested_at: r.requested_at as string,
         file_path: (r.file_path as string | null) ?? null,
       }))
       .sort((a, b) =>
-        a.requested_at < b.requested_at
-          ? -1
-          : a.requested_at > b.requested_at
-            ? 1
-            : a.id - b.id,
+        a.requested_at < b.requested_at ? -1 : a.requested_at > b.requested_at ? 1 : a.id - b.id
       );
   }
 
@@ -495,13 +456,8 @@ export class PostgresStore implements CronStore {
     await this.run(this.#q.clearRunRequestClaim(requestId));
   }
 
-  async linkRunRequestInvocation(
-    requestId: number,
-    invocationId: number,
-  ): Promise<void> {
-    await this.run(
-      this.#q.linkRunRequestInvocation(requestId, invocationId),
-    );
+  async linkRunRequestInvocation(requestId: number, invocationId: number): Promise<void> {
+    await this.run(this.#q.linkRunRequestInvocation(requestId, invocationId));
   }
 
   async getRunRequest(requestId: number): Promise<RunRequestStatusRow | null> {
@@ -528,7 +484,7 @@ export class PostgresStore implements CronStore {
         started_at: opts.startedAt,
         now: nowIso(),
         version: opts.version ?? null,
-      }),
+      })
     );
   }
 
@@ -548,14 +504,10 @@ export class PostgresStore implements CronStore {
   // --- Reporting ---
 
   async listRunHistory(
-    opts: { slug?: string; limit?: number; sinceIso?: string } = {},
+    opts: { slug?: string; limit?: number; sinceIso?: string } = {}
   ): Promise<RunHistoryRow[]> {
     const rows = await this.run(
-      this.#q.listRunHistory(
-        opts.slug ?? null,
-        opts.sinceIso ?? null,
-        opts.limit ?? 50,
-      ),
+      this.#q.listRunHistory(opts.slug ?? null, opts.sinceIso ?? null, opts.limit ?? 50)
     );
     return rows.map((r) => ({
       id: reqNum(r.id),
@@ -592,9 +544,7 @@ export class PostgresStore implements CronStore {
       const finished = reqNum(r.finished);
       const sorted = bySlug.get(slug) ?? [];
       const p95 =
-        sorted.length === 0
-          ? null
-          : sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)];
+        sorted.length === 0 ? null : sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)];
       return {
         slug,
         runs: reqNum(r.runs),
@@ -637,9 +587,7 @@ export class PostgresStore implements CronStore {
     };
   }
 
-  #mapJobWithLastInvocation(
-    r: Record<string, unknown>,
-  ): JobWithLastInvocationRow {
+  #mapJobWithLastInvocation(r: Record<string, unknown>): JobWithLastInvocationRow {
     return {
       ...this.#mapJobRow(r),
       last_status: (r.last_status as string | null) ?? null,
@@ -680,17 +628,14 @@ export class PostgresStore implements CronStore {
     };
   }
 
-  async listInvocationsForSlug(
-    slug: string,
-    limit: number,
-  ): Promise<InvocationWithDurationRow[]> {
+  async listInvocationsForSlug(slug: string, limit: number): Promise<InvocationWithDurationRow[]> {
     const rows = await this.run(this.#q.listInvocationsForSlug(slug, limit));
     // InvocationWithDurationRow has no `slug` field, but the extra key is
     // harmless and the SQLite query also omits it — mirror by dropping slug.
     return rows.map((r) => {
       const { slug: _slug, ...rest } = this.#mapInvocationWithSlug({
         ...r,
-        slug: "",
+        slug: '',
       });
       return rest;
     });
@@ -701,9 +646,7 @@ export class PostgresStore implements CronStore {
     return rows.map((r) => this.#mapInvocationWithSlug(r));
   }
 
-  async getInvocationWithDuration(
-    id: number,
-  ): Promise<InvocationWithSlugRow | null> {
+  async getInvocationWithDuration(id: number): Promise<InvocationWithSlugRow | null> {
     const rows = await this.run(this.#q.getInvocationWithDuration(id));
     return rows[0] ? this.#mapInvocationWithSlug(rows[0]) : null;
   }
@@ -743,22 +686,14 @@ export class PostgresStore implements CronStore {
       .filter((x) => x.retention.maxAgeDays !== undefined)
       .map((x) => ({
         job: x.job,
-        cutoff: new Date(
-          nowMs - (x.retention.maxAgeDays as number) * 86_400_000,
-        ).toISOString(),
+        cutoff: new Date(nowMs - (x.retention.maxAgeDays as number) * 86_400_000).toISOString(),
       }));
 
     if (opts.dryRun) {
       for (const { job, cutoff } of plan) {
-        const missed = await this.run(
-          this.#q.pruneCountMissed(job.id, cutoff),
-        );
-        const requests = await this.run(
-          this.#q.pruneCountRunRequests(job.id, cutoff),
-        );
-        const invs = await this.run(
-          this.#q.pruneCountInvocations(job.id, cutoff, runningCutoff),
-        );
+        const missed = await this.run(this.#q.pruneCountMissed(job.id, cutoff));
+        const requests = await this.run(this.#q.pruneCountRunRequests(job.id, cutoff));
+        const invs = await this.run(this.#q.pruneCountInvocations(job.id, cutoff, runningCutoff));
         report.missedAlerts += reqNum(missed[0]!.n);
         report.runRequests += reqNum(requests[0]!.n);
         report.invocations += reqNum(invs[0]!.n);
@@ -777,12 +712,8 @@ export class PostgresStore implements CronStore {
         const dr = await exec(this.#q.pruneDeleteRunRequests(job.id, cutoff));
         report.runRequests += affected(dr);
         // Sever surviving refs to doomed invocations before deleting them.
-        await exec(
-          this.#q.pruneNullRunRequestRefs(job.id, cutoff, runningCutoff),
-        );
-        const di = await exec(
-          this.#q.pruneDeleteInvocations(job.id, cutoff, runningCutoff),
-        );
+        await exec(this.#q.pruneNullRunRequestRefs(job.id, cutoff, runningCutoff));
+        const di = await exec(this.#q.pruneDeleteInvocations(job.id, cutoff, runningCutoff));
         report.invocations += affected(di);
       }
     });
@@ -795,5 +726,5 @@ export class PostgresStore implements CronStore {
 // fall back to the row length (0 for a DELETE with no RETURNING).
 function affected(result: Record<string, unknown>[]): number {
   const c = (result as unknown as { count?: number }).count;
-  return typeof c === "number" ? c : result.length;
+  return typeof c === 'number' ? c : result.length;
 }

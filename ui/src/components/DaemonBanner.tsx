@@ -1,11 +1,11 @@
-import { useEffect } from "react";
-import { Badge } from "@/components/ui/badge";
-import { useFetch, type DaemonStatus } from "@/lib/api";
-import { fmtRelative } from "@/lib/fmt";
+import { useEffect } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { useFetch, type DaemonStatus } from '@/lib/api';
+import { fmtRelative } from '@/lib/fmt';
 
 function fmtUptime(startedAt: string, now: string): string {
   const ms = Date.parse(now) - Date.parse(startedAt);
-  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (!Number.isFinite(ms) || ms < 0) return '—';
   const min = Math.floor(ms / 60_000);
   if (min < 60) return `${min}m`;
   const hr = Math.floor(min / 60);
@@ -17,7 +17,7 @@ function fmtUptime(startedAt: string, now: string): string {
 // — a dead scheduler means nothing fires, which must not look like "all
 // quiet". Polls /api/daemon so a wedge shows up without a page reload.
 export function DaemonBanner(): React.ReactElement | null {
-  const { data, refresh } = useFetch<DaemonStatus>("/api/daemon");
+  const { data, refresh } = useFetch<DaemonStatus>('/api/daemon');
 
   useEffect(() => {
     const t = setInterval(refresh, 10_000);
@@ -37,20 +37,17 @@ export function DaemonBanner(): React.ReactElement | null {
       >
         <span className="me-1 inline-block size-1.5 animate-pulse rounded-full bg-current" />
         daemon live · pid {hb.pid}
-        {hb.version ? ` · v${hb.version}` : ""} · up{" "}
-        {fmtUptime(hb.started_at, data.now)}
+        {hb.version ? ` · v${hb.version}` : ''} · up {fmtUptime(hb.started_at, data.now)}
       </Badge>
     );
   }
 
   return (
     <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">
-      daemon {data.heartbeat ? "STALE" : "not running"} — scheduled jobs will
-      not fire
+      daemon {data.heartbeat ? 'STALE' : 'not running'} — scheduled jobs will not fire
       {data.heartbeat && (
         <span className="ms-2 font-normal text-destructive/80">
-          (pid {data.heartbeat.pid}, last tick{" "}
-          {fmtRelative(data.heartbeat.last_tick_at)})
+          (pid {data.heartbeat.pid}, last tick {fmtRelative(data.heartbeat.last_tick_at)})
         </span>
       )}
     </div>

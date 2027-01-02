@@ -2,37 +2,19 @@
 // ~/Library/LaunchAgents lives here. cli.ts talks to this via the Platform
 // interface (see ./index.ts).
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir, networkInterfaces } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { dispatchSchedule, type Dispatched } from "../schedule.ts";
-import type { JobMeta } from "../jobs.ts";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, networkInterfaces } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { dispatchSchedule, type Dispatched } from '../schedule.ts';
+import type { JobMeta } from '../jobs.ts';
 
-const LAUNCH_AGENTS = join(homedir(), "Library", "LaunchAgents");
-const TEMPLATE = resolve(
-  import.meta.dir,
-  "..",
-  "..",
-  "templates",
-  "plist.template",
-);
-const RUNNER_TS = resolve(import.meta.dir, "..", "runner.ts");
+const LAUNCH_AGENTS = join(homedir(), 'Library', 'LaunchAgents');
+const TEMPLATE = resolve(import.meta.dir, '..', '..', 'templates', 'plist.template');
+const RUNNER_TS = resolve(import.meta.dir, '..', 'runner.ts');
 
 // PATH candidates baked into every plist so `/usr/bin/env bun` works under
 // launchd's minimal default PATH. Resolved bun dir gets prepended at sync.
-export const DEFAULT_PATH_DIRS = [
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  "/usr/bin",
-  "/bin",
-];
+export const DEFAULT_PATH_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'];
 
 function gui(): string {
   const uid = process.getuid?.() ?? 501;
@@ -40,7 +22,7 @@ function gui(): string {
 }
 
 function sh(cmd: string[]): { code: number; out: string; err: string } {
-  const proc = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawnSync(cmd, { stdout: 'pipe', stderr: 'pipe' });
   return {
     code: proc.exitCode ?? 0,
     out: new TextDecoder().decode(proc.stdout),
@@ -58,9 +40,9 @@ function sh(cmd: string[]): { code: number; out: string; err: string } {
 function parseDotEnv(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/^\s+/, "");
-    if (!line || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
+    const line = raw.replace(/^\s+/, '');
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
     if (eq < 0) continue;
     const key = line.slice(0, eq).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
@@ -84,14 +66,12 @@ function parseDotEnv(text: string): Record<string, string> {
 }
 
 function loadConsumerEnv(consumerRoot: string): Record<string, string> {
-  const path = join(consumerRoot, ".env");
+  const path = join(consumerRoot, '.env');
   if (!existsSync(path)) return {};
   try {
-    return parseDotEnv(readFileSync(path, "utf-8"));
+    return parseDotEnv(readFileSync(path, 'utf-8'));
   } catch (e) {
-    console.error(
-      `[cronfish] .env parse failed (${path}): ${(e as Error).message}`,
-    );
+    console.error(`[cronfish] .env parse failed (${path}): ${(e as Error).message}`);
     return {};
   }
 }
@@ -102,7 +82,7 @@ function loadConsumerEnv(consumerRoot: string): Record<string, string> {
 // warned) rather than failing the sync — the job simply won't see it.
 function scopeEnv(
   env: Record<string, string>,
-  allow: string[] | undefined,
+  allow: string[] | undefined
 ): Record<string, string> {
   if (allow === undefined) return env;
   const out: Record<string, string> = {};
@@ -112,18 +92,13 @@ function scopeEnv(
     else missing.push(key);
   }
   if (missing.length > 0) {
-    console.error(
-      `[cronfish] env: declares ${missing.join(", ")} not found in .env — skipped`,
-    );
+    console.error(`[cronfish] env: declares ${missing.join(', ')} not found in .env — skipped`);
   }
   return out;
 }
 
 function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function renderEnvBlock(env: Record<string, string>): string {
@@ -132,25 +107,22 @@ function renderEnvBlock(env: Record<string, string>): string {
     lines.push(`        <key>${escapeXml(k)}</key>`);
     lines.push(`        <string>${escapeXml(v)}</string>`);
   }
-  return lines.join("\n");
+  return lines.join('\n');
 }
 
 function calendarBlock(cronExpr: string): string {
   const [m, h, dom, mon, dow] = cronExpr.split(/\s+/);
   const fields: [string, string][] = [
-    ["Minute", m],
-    ["Hour", h],
-    ["Day", dom],
-    ["Month", mon],
-    ["Weekday", dow],
+    ['Minute', m],
+    ['Hour', h],
+    ['Day', dom],
+    ['Month', mon],
+    ['Weekday', dow],
   ];
   const inner = fields
-    .filter(([, v]) => v !== "*")
-    .map(
-      ([k, v]) =>
-        `        <key>${k}</key>\n        <integer>${parseInt(v, 10)}</integer>`,
-    )
-    .join("\n");
+    .filter(([, v]) => v !== '*')
+    .map(([k, v]) => `        <key>${k}</key>\n        <integer>${parseInt(v, 10)}</integer>`)
+    .join('\n');
   return `    <key>StartCalendarInterval</key>\n    <dict>\n${inner}\n    </dict>`;
 }
 
@@ -159,8 +131,8 @@ function intervalBlock(seconds: number): string {
 }
 
 function scheduleBlock(d: Dispatched): string {
-  if (d.kind === "cron") return calendarBlock(d.expr);
-  if (d.kind === "seconds") return intervalBlock(d.value);
+  if (d.kind === 'cron') return calendarBlock(d.expr);
+  if (d.kind === 'seconds') return intervalBlock(d.value);
   throw new Error(`schedule kind "${d.kind}" should not produce a plist`);
 }
 
@@ -173,15 +145,15 @@ export function findBunDir(bunPathOverride?: string): string | null {
   }
   const bunInstall = process.env.BUN_INSTALL;
   const candidates = [
-    bunInstall ? join(bunInstall, "bin") : null,
-    "/opt/homebrew/bin",
-    join(homedir(), ".bun", "bin"),
-    "/usr/local/bin",
+    bunInstall ? join(bunInstall, 'bin') : null,
+    '/opt/homebrew/bin',
+    join(homedir(), '.bun', 'bin'),
+    '/usr/local/bin',
   ].filter((d): d is string => !!d);
   for (const dir of candidates) {
-    if (existsSync(join(dir, "bun"))) return dir;
+    if (existsSync(join(dir, 'bun'))) return dir;
   }
-  const { out, code } = sh(["/usr/bin/env", "which", "bun"]);
+  const { out, code } = sh(['/usr/bin/env', 'which', 'bun']);
   if (code === 0 && out.trim()) return dirname(out.trim());
   return null;
 }
@@ -204,7 +176,7 @@ export interface LaunchdConfig {
 // only ever go slug → label; comparisons against the installed set happen in
 // label space (see labelSuffixOf).
 function slugToLabelComponent(slug: string): string {
-  return slug.split("/").join(".");
+  return slug.split('/').join('.');
 }
 
 function labelFor(prefix: string, slug: string): string {
@@ -227,7 +199,7 @@ function oneTimeScheduleBlock(job: JobMeta): { block: string; runAtLoad: boolean
   if (ageMs >= -1000) {
     // Within grace — fire on bootstrap. Omit StartCalendarInterval entirely
     // so launchd doesn't repeat on the next calendar match.
-    return { block: "", runAtLoad: true };
+    return { block: '', runAtLoad: true };
   }
   // Future — match the exact minute/hour/day/month. Annual recurrence is
   // theoretically possible but the runner's flock + executed_at guard
@@ -248,18 +220,13 @@ export function render(job: JobMeta, cfg: LaunchdConfig): LaunchdRender {
   const bunDir = findBunDir(cfg.bunPath);
   if (!bunDir) {
     if (cfg.bunPath) {
-      throw new Error(
-        `.cronfish.json bun_path "${cfg.bunPath}" not found on disk.`,
-      );
+      throw new Error(`.cronfish.json bun_path "${cfg.bunPath}" not found on disk.`);
     }
     throw new Error(
-      "bun not found in $BUN_INSTALL/bin, /opt/homebrew/bin, ~/.bun/bin, /usr/local/bin, or PATH. Install: https://bun.sh (or set bun_path in .cronfish.json)",
+      'bun not found in $BUN_INSTALL/bin, /opt/homebrew/bin, ~/.bun/bin, /usr/local/bin, or PATH. Install: https://bun.sh (or set bun_path in .cronfish.json)'
     );
   }
-  const pathEnv = [
-    bunDir,
-    ...DEFAULT_PATH_DIRS.filter((d) => d !== bunDir),
-  ].join(":");
+  const pathEnv = [bunDir, ...DEFAULT_PATH_DIRS.filter((d) => d !== bunDir)].join(':');
   const label = labelFor(cfg.bundlePrefix, job.slug);
 
   let schedBlock: string;
@@ -270,7 +237,7 @@ export function render(job: JobMeta, cfg: LaunchdConfig): LaunchdRender {
     runAtLoad = r.runAtLoad;
   } else {
     const d = dispatchSchedule(job.schedule);
-    if (d.kind === "manual") {
+    if (d.kind === 'manual') {
       throw new Error(`render: ${job.slug} is manual — should not be installed`);
     }
     schedBlock = scheduleBlock(d);
@@ -290,16 +257,16 @@ export function render(job: JobMeta, cfg: LaunchdConfig): LaunchdRender {
   const merged: Record<string, string> = { ...consumerEnv, ...required };
   const envBlock = renderEnvBlock(merged);
 
-  const tmpl = readFileSync(TEMPLATE, "utf-8");
+  const tmpl = readFileSync(TEMPLATE, 'utf-8');
   const contents = tmpl
     .replace(/__LABEL__/g, label)
     .replace(/__CONSUMER_ROOT__/g, cfg.consumerRoot)
     .replace(/__JOB_PATH__/g, job.path)
     .replace(/__SLUG__/g, job.slug)
     .replace(/__RUNNER_TS__/g, RUNNER_TS)
-    .replace("__SCHEDULE_BLOCK__", schedBlock)
-    .replace("__RUN_AT_LOAD__", runAtLoad ? "true" : "false")
-    .replace("__ENV_BLOCK__", envBlock);
+    .replace('__SCHEDULE_BLOCK__', schedBlock)
+    .replace('__RUN_AT_LOAD__', runAtLoad ? 'true' : 'false')
+    .replace('__ENV_BLOCK__', envBlock);
   return { label, plistPath: plistPathFor(label), contents };
 }
 
@@ -307,26 +274,26 @@ export function listInstalled(prefix: string): string[] {
   if (!existsSync(LAUNCH_AGENTS)) return [];
   const dot = `${prefix}.`;
   return readdirSync(LAUNCH_AGENTS)
-    .filter((f) => f.startsWith(dot) && f.endsWith(".plist"))
-    .map((f) => f.replace(dot, "").replace(/\.plist$/, ""));
+    .filter((f) => f.startsWith(dot) && f.endsWith('.plist'))
+    .map((f) => f.replace(dot, '').replace(/\.plist$/, ''));
 }
 
 export function isLoaded(label: string): boolean {
-  const { code, out } = sh(["launchctl", "print", `${gui()}/${label}`]);
+  const { code, out } = sh(['launchctl', 'print', `${gui()}/${label}`]);
   return code === 0 && out.includes(label);
 }
 
 function bootout(label: string): void {
   const dest = plistPathFor(label);
   if (existsSync(dest)) {
-    sh(["launchctl", "bootout", gui(), dest]);
+    sh(['launchctl', 'bootout', gui(), dest]);
   } else {
-    sh(["launchctl", "bootout", `${gui()}/${label}`]);
+    sh(['launchctl', 'bootout', `${gui()}/${label}`]);
   }
 }
 
 function bootstrap(dest: string): void {
-  const { code, err, out } = sh(["launchctl", "bootstrap", gui(), dest]);
+  const { code, err, out } = sh(['launchctl', 'bootstrap', gui(), dest]);
   if (code !== 0) {
     throw new Error(`launchctl bootstrap failed (${code}): ${err || out}`);
   }
@@ -339,14 +306,12 @@ export interface InstallResult {
 export function install(job: JobMeta, cfg: LaunchdConfig): InstallResult {
   mkdirSync(LAUNCH_AGENTS, { recursive: true });
   const r = render(job, cfg);
-  const prev = existsSync(r.plistPath)
-    ? readFileSync(r.plistPath, "utf-8")
-    : "";
+  const prev = existsSync(r.plistPath) ? readFileSync(r.plistPath, 'utf-8') : '';
   if (prev === r.contents && isLoaded(r.label)) {
     return { changed: false };
   }
   if (existsSync(r.plistPath)) bootout(r.label);
-  writeFileSync(r.plistPath, r.contents, "utf-8");
+  writeFileSync(r.plistPath, r.contents, 'utf-8');
   bootstrap(r.plistPath);
   return { changed: true };
 }
@@ -375,14 +340,14 @@ export function removeOneTimeSelf(prefix: string, slug: string): boolean {
       rmSync(dest);
     } catch {}
   }
-  sh(["launchctl", "bootout", `${gui()}/${label}`]);
+  sh(['launchctl', 'bootout', `${gui()}/${label}`]);
   return existed;
 }
 
 export function statusOf(prefix: string, slug: string): string {
   const label = labelFor(prefix, slug);
-  const { code, out, err } = sh(["launchctl", "print", `${gui()}/${label}`]);
-  if (code !== 0) return "(not loaded)";
+  const { code, out, err } = sh(['launchctl', 'print', `${gui()}/${label}`]);
+  if (code !== 0) return '(not loaded)';
   return out || err;
 }
 
@@ -392,7 +357,7 @@ export function getLabel(prefix: string, slug: string): string {
 
 // --- UI daemon (cronfish ui install/uninstall/status) ---
 
-const CLI_TS = resolve(import.meta.dir, "..", "cli.ts");
+const CLI_TS = resolve(import.meta.dir, '..', 'cli.ts');
 
 function uiLabelFor(prefix: string): string {
   return `${prefix}.ui`;
@@ -411,14 +376,14 @@ function lanIpv4(): string | null {
   for (const addrs of Object.values(ifs)) {
     if (!addrs) continue;
     for (const a of addrs) {
-      if (a.family === "IPv4" && !a.internal) return a.address;
+      if (a.family === 'IPv4' && !a.internal) return a.address;
     }
   }
   return null;
 }
 
 function urlFor(host: string, port: number): string {
-  if (host === "0.0.0.0" || host === "::") {
+  if (host === '0.0.0.0' || host === '::') {
     const ip = lanIpv4();
     return ip ? `http://${ip}:${port}` : `http://127.0.0.1:${port}`;
   }
@@ -429,20 +394,15 @@ function renderUi(cfg: UiDaemonConfig): LaunchdRender {
   const bunDir = findBunDir(cfg.bunPath);
   if (!bunDir) {
     if (cfg.bunPath) {
-      throw new Error(
-        `.cronfish.json bun_path "${cfg.bunPath}" not found on disk.`,
-      );
+      throw new Error(`.cronfish.json bun_path "${cfg.bunPath}" not found on disk.`);
     }
     throw new Error(
-      "bun not found in $BUN_INSTALL/bin, /opt/homebrew/bin, ~/.bun/bin, /usr/local/bin, or PATH. Install: https://bun.sh (or set bun_path in .cronfish.json)",
+      'bun not found in $BUN_INSTALL/bin, /opt/homebrew/bin, ~/.bun/bin, /usr/local/bin, or PATH. Install: https://bun.sh (or set bun_path in .cronfish.json)'
     );
   }
-  const pathEnv = [
-    bunDir,
-    ...DEFAULT_PATH_DIRS.filter((d) => d !== bunDir),
-  ].join(":");
+  const pathEnv = [bunDir, ...DEFAULT_PATH_DIRS.filter((d) => d !== bunDir)].join(':');
   const label = uiLabelFor(cfg.bundlePrefix);
-  const logPath = join(cfg.consumerRoot, ".cronfish", "logs", "ui.log");
+  const logPath = join(cfg.consumerRoot, '.cronfish', 'logs', 'ui.log');
   const contents = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -503,13 +463,11 @@ export interface UiInstallResult {
 
 export function installUi(cfg: UiDaemonConfig): UiInstallResult {
   mkdirSync(LAUNCH_AGENTS, { recursive: true });
-  mkdirSync(join(cfg.consumerRoot, ".cronfish", "logs"), { recursive: true });
+  mkdirSync(join(cfg.consumerRoot, '.cronfish', 'logs'), { recursive: true });
   const r = renderUi(cfg);
-  const logPath = join(cfg.consumerRoot, ".cronfish", "logs", "ui.log");
+  const logPath = join(cfg.consumerRoot, '.cronfish', 'logs', 'ui.log');
   const url = urlFor(cfg.host, cfg.port);
-  const prev = existsSync(r.plistPath)
-    ? readFileSync(r.plistPath, "utf-8")
-    : "";
+  const prev = existsSync(r.plistPath) ? readFileSync(r.plistPath, 'utf-8') : '';
   if (prev === r.contents && isLoaded(r.label)) {
     return {
       changed: false,
@@ -520,7 +478,7 @@ export function installUi(cfg: UiDaemonConfig): UiInstallResult {
     };
   }
   if (existsSync(r.plistPath)) bootout(r.label);
-  writeFileSync(r.plistPath, r.contents, "utf-8");
+  writeFileSync(r.plistPath, r.contents, 'utf-8');
   bootstrap(r.plistPath);
   return {
     changed: true,
@@ -552,16 +510,14 @@ export interface UiStatusInfo {
   url: string | null;
 }
 
-function parsePlistHostPort(
-  plistPath: string,
-): { host: string; port: number } | null {
+function parsePlistHostPort(plistPath: string): { host: string; port: number } | null {
   if (!existsSync(plistPath)) return null;
-  const xml = readFileSync(plistPath, "utf-8");
+  const xml = readFileSync(plistPath, 'utf-8');
   const args = [...xml.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1]);
-  const portIdx = args.indexOf("--port");
-  const hostIdx = args.indexOf("--host");
+  const portIdx = args.indexOf('--port');
+  const hostIdx = args.indexOf('--host');
   const portStr = portIdx >= 0 ? args[portIdx + 1] : null;
-  const host = hostIdx >= 0 ? args[hostIdx + 1] : "127.0.0.1";
+  const host = hostIdx >= 0 ? args[hostIdx + 1] : '127.0.0.1';
   if (!portStr || !/^\d+$/.test(portStr)) return null;
   return { host, port: parseInt(portStr, 10) };
 }
@@ -570,7 +526,7 @@ export function uiStatus(prefix: string): UiStatusInfo {
   const label = uiLabelFor(prefix);
   const plistPath = plistPathFor(label);
   const installed = existsSync(plistPath);
-  const { code, out } = sh(["launchctl", "print", `${gui()}/${label}`]);
+  const { code, out } = sh(['launchctl', 'print', `${gui()}/${label}`]);
   const loaded = code === 0 && out.includes(label);
   let pid: number | null = null;
   if (loaded) {

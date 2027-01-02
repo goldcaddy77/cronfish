@@ -25,13 +25,9 @@ export type {
   RunRequestRow,
   RunRequestStatusRow,
   RunningInvocationRow,
-} from "./interface.ts";
-export { RUN_REQUEST_EXPIRY_MS } from "./interface.ts";
-export { SqliteStore } from "./sqlite.ts";
-export {
-  PostgresStore,
-  RUNNER_POOL,
-  type PostgresPoolOptions,
-} from "./postgres.ts";
-export { openStore, storeDefinitelyAbsent, tryOpenStore } from "./open.ts";
-export { dbPath, logsRoot } from "./paths.ts";
+} from './interface.ts';
+export { RUN_REQUEST_EXPIRY_MS } from './interface.ts';
+export { SqliteStore } from './sqlite.ts';
+export { PostgresStore, RUNNER_POOL, type PostgresPoolOptions } from './postgres.ts';
+export { openStore, storeDefinitelyAbsent, tryOpenStore } from './open.ts';
+export { dbPath, logsRoot } from './paths.ts';
